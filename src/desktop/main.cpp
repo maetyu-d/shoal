@@ -157,6 +157,9 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             label += ", area " + to_string(b.cells.size()) + ", perimeter " + to_string(b.geo.at("p")) +
                      ", holes " + to_string(b.geo.at("o"));
         }
+        if (auto [part, token] = soundAt(cell); part)
+            label += ", sound " + p.ins.at(part).name +
+                     (token ? ", " + patch::label(shown.at(part).graph, token->node) : "");
         for (auto &[id, f] : p.starts)
             if (f.pos == cell)
                 label += ", fish " + to_string(id) + " facing " + headingName(f);
@@ -596,6 +599,255 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         g.setColour(C(0xffb9c5bf));
         g.drawRect(r);
     }
+    // Sounds on the grid. Layouts are cached until an instrument's text or place changes.
+    struct Shown {
+        string expr;
+        Graph graph;
+        patch::Placed placed;
+        vector<char> tunable;
+    };
+    map<Id, Shown> shown;
+    map<pair<Id, int>, float> tuned;
+    struct Knob {
+        Id part = 0;
+        int node = -1;
+        ui::Point<int> from;
+        double start = 0, wanted = 0;
+        bool whole = false, moved = false, merged = false, waiting = false;
+    } knob;
+    Id movingSound = 0;
+    int movingFrom = 0, movingTo = -1;
+    void syncShown() {
+        erase_if(shown, [&](auto &s) { return !p.ins.count(s.first) || p.ins.at(s.first).patch < 0; });
+        for (auto &[id, z] : p.ins) {
+            if (z.patch < 0)
+                continue;
+            auto it = shown.find(id);
+            if (it != shown.end() && it->second.expr == z.expr && it->second.placed.cell == z.patch)
+                continue;
+            Shown s{z.expr, Graph(z.expr), {}, {}};
+            s.placed = patch::place(s.graph, z.patch, p.w);
+            for (int i = 0; i < int(s.graph.nodes.size()); i++)
+                s.tunable.push_back(patch::tunable(s.graph, i));
+            shown.insert_or_assign(id, std::move(s));
+        }
+    }
+    // The part whose sound covers a cell, and the word or number there.
+    pair<Id, const patch::Token *> soundAt(int i) const {
+        for (auto &[id, s] : shown)
+            if (s.placed.covers(p.w, i))
+                return {id, s.placed.at(p.w, i)};
+        return {0, nullptr};
+    }
+    bool soundMode() const { return mode == "Look" || mode == "Note"; }
+    static string numberText(double v, bool whole) {
+        if (whole)
+            return to_string(int64_t(llround(v)));
+        double size = max(abs(v), 1e-4);
+        int places = clamp(3 - int(floor(log10(size))), 0, 6);
+        auto s = S(v, places);
+        if (places)
+            s = s.trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+        return s == "-0" || s.isEmpty() ? "0" : s.toStdString();
+    }
+    void setNumber(Id part, int node, double v, bool whole, bool merge) {
+        auto &s = shown.at(part);
+        auto text = numberText(v, whole);
+        auto next = nest::replace(s.graph, node, text);
+        J j = doc;
+        for (auto &z : j["instruments"])
+            if (z.at("id") == part)
+                z["expr"] = Graph(next).source;
+        string said = p.ins.at(part).name + "    " + nest::slot(s.graph, node) + "    " + text;
+        change(j, 0, true, merge);
+        syncShown();
+        notice = said + "    /    Undo restores it";
+    }
+    bool soundDown(int i, ui::Point<int> pt, int clicks) {
+        auto [part, token] = soundAt(i);
+        if (!part)
+            return false;
+        cell = i;
+        auto &s = shown.at(part);
+        if (clicks == 2) {
+            int node = token ? token->node : 0;
+            command("Nest");
+            if (mode == "Nest" && instrument == part && validText)
+                selectNode(node);
+            return true;
+        }
+        if (i / p.w == s.placed.cell / p.w) {
+            movingSound = part;
+            movingFrom = i;
+            movingTo = -1;
+            notice = p.ins.at(part).name + "    /    Drag the title to move this sound. Double-click to open it.";
+        } else if (token && token->kind == 'v') {
+            auto &n = s.graph.nodes[token->node];
+            knob = {part, token->node, pt, n.value, n.value};
+            knob.whole = n.text.find('.') == string::npos && abs(n.value) >= 1;
+            notice = p.ins.at(part).name + "    " + nest::slot(s.graph, token->node) + "    " + n.text +
+                     "    /    Drag up or down to change it";
+        } else
+            notice = p.ins.at(part).name + (token ? "    " + patch::label(s.graph, token->node) : "") +
+                     "    /    Double-click to open it";
+        if (mode == "Look")
+            refresh();
+        repaint();
+        return true;
+    }
+    void soundDrag(ui::Point<int> pt, bool fine) {
+        if (movingSound) {
+            auto to = gridCell(pt);
+            int x = clamp(p.ins.at(movingSound).patch % p.w + to.x - movingFrom % p.w, 0, p.w - 1),
+                y = clamp(p.ins.at(movingSound).patch / p.w + to.y - movingFrom / p.w, 0, p.h - 1);
+            movingTo = y * p.w + x;
+            repaint();
+            return;
+        }
+        double up = (knob.from.y - pt.y) * (fine ? .1 : 1.);
+        knob.moved |= abs(knob.from.y - pt.y) > 2;
+        if (!knob.moved)
+            return;
+        // Whole numbers step. Others scale, so 0.004 and 4000 are equally easy to set.
+        knob.wanted = knob.whole ? knob.start + round(up / 4)
+                      : knob.start ? knob.start * pow(2., up / 80)
+                                   : up / 200;
+        knob.waiting = true;
+    }
+    void soundTick() {
+        if (!knob.waiting)
+            return;
+        knob.waiting = false;
+        bool merge = knob.merged;
+        auto before = undo.size();
+        safe([&] { setNumber(knob.part, knob.node, knob.wanted, knob.whole, merge); });
+        knob.merged |= undo.size() > before;
+    }
+    void soundUp() {
+        if (movingSound && movingTo >= 0 && movingTo != p.ins.at(movingSound).patch) {
+            J j = doc;
+            for (auto &z : j["instruments"])
+                if (z.at("id") == movingSound)
+                    z["patch"] = {movingTo % p.w, movingTo / p.w};
+            change(j);
+            syncShown();
+        }
+        movingSound = 0;
+        soundTick();
+        knob = {};
+        repaint();
+    }
+    bool nudgeNumber(int by) {
+        auto [part, token] = soundAt(cell);
+        if (!part || !token || token->kind != 'v')
+            return false;
+        auto &n = shown.at(part).graph.nodes[token->node];
+        bool whole = n.text.find('.') == string::npos && abs(n.value) >= 1;
+        setNumber(part, token->node, whole ? n.value + by : n.value ? n.value * (1 + .05 * by) : .01 * by, whole,
+                  false);
+        return true;
+    }
+    void placeSounds(bool on) {
+        J j = doc;
+        int count = 0;
+        if (on)
+            count = showSounds(j);
+        else
+            for (auto &z : j["instruments"])
+                count += int(z.erase("patch"));
+        check(count > 0, on ? "Every sound is already on the grid" : "No sounds are on the grid");
+        bool grew = j["grid"]["width"] != doc["grid"]["width"] || j["grid"]["height"] != doc["grid"]["height"];
+        change(j);
+        syncShown();
+        command("Canvas");
+        if (grew)
+            fit();
+        notice = on ? to_string(count) + " sounds placed. Drag a number up or down to change it."
+                    : "Sounds taken off the grid. Nest still opens them.";
+    }
+    void drawSounds(ui::Graphics &g) {
+        auto clip = g.getClipBounds();
+        for (auto &[id, s] : shown) {
+            int home = movingSound == id && movingTo >= 0 ? movingTo : s.placed.cell;
+            auto at = [&](int x, int y, int w) {
+                auto r = box(home);
+                return R(r.getX() + x * sz, r.getY() + y * sz, w * sz, sz);
+            };
+            auto &plan = s.placed.plan;
+            auto all = at(0, 0, plan.w).withHeight(plan.h * sz);
+            if (!all.intersects(clip))
+                continue;
+            C tint = teal;
+            if (int a = p.ins.at(id).anchor; a >= 0)
+                tint = C(0xff000000 | rgb(p.c[a].p));
+            g.setColour(tint.withAlpha(.07f));
+            g.fillRect(all);
+            auto title = at(0, 0, plan.w);
+            g.setColour(tint);
+            g.fillRect(title);
+            float size = clamp(sz * .78f, 7.f, 18.f);
+            bool words = sz >= 9;
+            if (sz >= 9) {
+                g.setColour(tint.contrasting());
+                g.setFont(ui::FontOptions(max(size, 8.f), ui::Font::bold));
+                g.drawText(S::fromUTF8(p.ins.at(id).name.c_str()), title.reduced(3, 0),
+                           ui::Justification::centredLeft);
+            }
+            for (auto &t : plan.tokens) {
+                auto r = at(t.x, t.y, t.w);
+                if (!r.intersects(clip))
+                    continue;
+                auto accent = nodeColour(s.graph, t.node);
+                auto live = tuned.find({id, t.node});
+                if (sz >= 6)
+                    r = r.reduced(0, 0).withTrimmedRight(1).withTrimmedBottom(1);
+                bool held = knob.part == id && knob.node == t.node;
+                g.setColour(t.kind == 'o'   ? accent
+                            : t.kind == 'v' ? (live != tuned.end() ? C(0xffffd24a)
+                                               : held             ? C(0xffb8e8d7)
+                                               : s.tunable[t.node] ? white
+                                                                   : C(0xffeceeec))
+                            : t.kind == '+' ? accent.withAlpha(.45f)
+                                            : accent.withAlpha(.16f));
+                g.fillRect(r);
+                if (t.kind == 'v' && sz >= 6) {
+                    g.setColour(ink.withAlpha(.25f));
+                    g.drawRect(r);
+                }
+                if (!words || t.kind == '+')
+                    continue;
+                g.setColour(t.kind == 'o' ? white : ink);
+                g.setFont(ui::FontOptions(size, t.kind == 'o' ? ui::Font::bold : ui::Font::plain));
+                auto text = live != tuned.end() ? S(numberText(live->second, false))
+                                                : S(patch::label(s.graph, t.node));
+                g.drawFittedText(text, r.reduced(2, 0),
+                                 t.kind == 'o' ? ui::Justification::centredLeft : ui::Justification::centred, 1,
+                                 .55f);
+            }
+            g.setColour(tint);
+            g.drawRect(all);
+            if (sz >= 4 && sz < 9) { // Too small for words in cells, so the name gets a tab of its own.
+                auto name = S::fromUTF8(p.ins.at(id).name.c_str());
+                ui::Font font(ui::FontOptions(11.f, ui::Font::bold));
+                int wide = min(all.getWidth(), ui::GlyphArrangement::getStringWidthInt(font, name) + 10);
+                R tab(all.getRight() - wide, all.getY(), wide, 15);
+                g.fillRect(tab);
+                g.setColour(tint.contrasting());
+                g.setFont(font);
+                g.drawText(name, tab, ui::Justification::centred);
+            }
+        }
+        // Instructions laid over a sound stay visible.
+        for (auto &[id, s] : shown)
+            for (int y = 0; y < s.placed.plan.h; y++)
+                for (int x = 0; x < s.placed.plan.w; x++) {
+                    int i = p.at(s.placed.cell % p.w + x, s.placed.cell / p.w + y, false);
+                    if (i >= 0 && p.c[i].action) {
+                        g.setColour(C(0xffdb5a22));
+                        g.drawRect(box(i), max(1, sz / 8));
+                    }
+                }
+    }
     // Aiming. The Fish tool places a fish and points it at the cell the drag ends on.
     Start aimed;
     int aimFrom = -1;
@@ -696,6 +948,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         return m == "Nest" || m == "Trace" || m == "Grid" ? m : "Canvas";
     }
     Id partAt(int i) const {
+        if (auto part = soundAt(i).first)
+            return part;
         int b = p.label[i];
         if (b >= 0 && p.bodies[b].anchor)
             return p.bodies[b].anchor;
@@ -747,6 +1001,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         drag = false;
         held.reset();
         aimFrom = -1;
+        knob = {};
+        movingSound = 0;
         preview.clear();
         if (mode == "Nest") {
             if (edited())
@@ -1837,6 +2093,82 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         addBodyProperty(4, 0, 6);
         check(candidate.nodes.at(4).value == 2, "copied property");
     }
+    template <class F> void soundSmoke(F snap) {
+        songDemo();
+        check(shown.size() == 12, "Sounds on the grid");
+        snap("Dense.png");
+        auto start = doc;
+        auto event = [&](ui::Point<int> at, ui::Point<int> from, int clicks = 1) {
+            auto now = ui::Time::getCurrentTime();
+            return ui::MouseEvent(ui::Desktop::getInstance().getMainMouseSource(), at.toFloat(),
+                                  ui::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, this, this, now,
+                                  from.toFloat(), now, clicks, at != from);
+        };
+        auto find = [&](Id part, const string &text) {
+            auto &s = shown.at(part);
+            for (auto &t : s.placed.plan.tokens)
+                if (t.kind == 'v' && s.graph.nodes[t.node].text == text)
+                    return pair{p.at(s.placed.cell % p.w + t.x, s.placed.cell / p.w + t.y), t.node};
+            throw runtime_error("Number " + text);
+        };
+        sz = 18;
+        auto [at, node] = find(8, "116");
+        cell = at;
+        reveal();
+        check(partAt(at) == 8 && soundAt(at).second->node == node, "Number under the pointer");
+        snap("DenseClose.png");
+        auto a = box(at).getCentre();
+        mouseDown(event(a, a));
+        for (int dy : {-20, -40}) {
+            mouseDrag(event(a.translated(0, dy), a));
+            timerCallback();
+        }
+        mouseUp(event(a.translated(0, -40), a));
+        check(Graph(p.ins.at(8).expr).nodes.at(node).value == 126 && undo.size() == 1, "Drag a number");
+        check(p.ins.at(8).patch == decode(start).ins.at(8).patch, "Sound stays in place");
+        command("Undo");
+        check(doc == start, "One undo for the whole drag");
+        mouseDown(event(a, a));
+        mouseUp(event(a, a));
+        check(doc == start, "A click changes nothing");
+        check(keyPressed(K('.'), this) && Graph(p.ins.at(8).expr).nodes.at(node).value == 117, "Number keys");
+        command("Undo");
+        mouseDown(event(a, a, 2));
+        check(mode == "Nest" && instrument == 8 && this->node == node, "Double-click opens the number");
+        mouseUp(event(a, a, 2));
+        command("Canvas");
+        // Move a sound by its title.
+        int home = p.ins.at(12).patch;
+        cell = home;
+        reveal();
+        auto h = box(home).getCentre();
+        mouseDown(event(h, h));
+        mouseDrag(event(h.translated(0, 2 * sz), h));
+        mouseUp(event(h.translated(0, 2 * sz), h));
+        check(p.ins.at(12).patch == home + 2 * p.w, "Move a sound");
+        command("Undo");
+        // A fish changes a number while it plays, and the canvas shows it.
+        {
+            Engine e(p);
+            vector<Stereo> out(48000);
+            for (int k = 0; k < 10; k++)
+                e.render(out);
+            check(!e.failed && e.tuned.size() == 3, "Fish tune sounds");
+        }
+        placeSounds(false);
+        check(shown.empty() && p.w == 147, "Sounds off");
+        command("Undo");
+        check(doc == start && shown.size() == 12, "Sounds back");
+        demo();
+        int w = p.w, tall = p.h;
+        placeSounds(true);
+        check(p.w == w && p.h > tall && shown.size() == 1 && p.c[tall * w].p == 1, "Grid grows behind a wall");
+        Engine grown(p);
+        vector<Stereo> out(300000);
+        grown.render(out);
+        check(!grown.failed && grown.p.c[5 * 23 + 11].p == 12, "Grown grid plays the same");
+        songDemo();
+    }
     void aimSmoke() {
         crosswindsDemo();
         Engine e(p);
@@ -2337,6 +2669,16 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                                                           out));
         }
         viewSmoke();
+        soundSmoke(
+            [&](const char *name) {
+                timerCallback();
+                if (!ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
+                    return;
+                ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile(name));
+                out.setPosition(0);
+                out.truncate();
+                check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()), out));
+            });
         aimSmoke();
         for (bool fm : {false, true}) {
             classicDemo(fm);
@@ -2437,6 +2779,11 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         file = path;
         remember(file.string());
         p = std::move(next);
+        knob = {};
+        movingSound = 0;
+        shown.clear();
+        tuned.clear();
+        syncShown();
         undo.clear();
         redo.clear();
         first = last = -1;
@@ -2452,7 +2799,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         selected = p.starts.empty() ? 1 : p.starts.begin()->first;
         mode = "Look";
         resized();
-        sz = clamp(min((canvas.getWidth() - 32) / p.w, (canvas.getHeight() - 32) / p.h), 6, 96);
+        sz = clamp(min((canvas.getWidth() - 32) / p.w, (canvas.getHeight() - 32) / p.h), 4, 96);
         notice = path.empty() ? "Ready" : path.string();
         refresh();
     }
@@ -2509,7 +2856,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         selected = 1;
         cell = p.ins.at(1).anchor;
         command("Look");
-        notice = "Spring Tide    /    Top rows cue each part. Bars below are notes. Choose Note to drag them.";
+        notice = "Spring Tide    /    Notes on the left, sounds on the right. Scroll to zoom in, then drag any number up or down.";
     }
     void crosswindsDemo() {
         openDoc(J::parse(BinaryData::Crosswinds_shoal));
@@ -2572,6 +2919,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
               "Reduced motion", "UI scale   100%", "UI scale   115%", "UI scale   130%"})
             m.addItem(++i, s);
         m.addItem(34, "Reset panel sizes");
+        m.addItem(36, "Put sounds on the grid", !p.ins.empty());
+        m.addItem(37, "Take sounds off the grid", !shown.empty());
         m.addItem(35, "Demo   Crosswinds (any direction)");
         m.addItem(33, "Demo   Spring Tide (full song)");
         m.addItem(32, "Demo   Night Tide (subtractive)");
@@ -2610,6 +2959,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                             trails = !trails;
                         else if (k == 16)
                             reduced = !reduced;
+                        else if (k == 36 || k == 37)
+                            placeSounds(k == 36);
                         else if (k == 35)
                             confirm([this] { crosswindsDemo(); });
                         else if (k == 34)
@@ -2761,6 +3112,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             redo.clear();
         p = std::move(next);
         doc = std::move(j);
+        syncShown();
         cell = min(cell, p.w * p.h - 1);
         notice = "Edited";
         if (!dialEdit)
@@ -2915,6 +3267,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             choice.addItem("Yield", 4);
             choice.addItem("Trigger", 5);
             choice.addItem("Turn to a heading", 7);
+            choice.addItem("Change the number here", 8);
+            choice.addItem("Jump to a cell", 9);
             choice.addItem("Custom / shared ID", 6);
             for (auto &a : doc.value("actions", J::array()))
                 if (a.at("id") == p.c[cell].action)
@@ -2957,9 +3311,11 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         if (mode == "Act") {
             int k = choice.getSelectedId();
             string a[] = {"", "", "push [{\"geo\":\"depth\"}]", "wait [1]", "yield []", "trigger []"};
-            if (k == 7)
+            if (k >= 7 && k <= 9)
                 entry.setText(to_string(p.actions.empty() ? 1 : p.actions.rbegin()->first + 1) +
-                              " heading [2, 1]");
+                              (k == 7   ? " heading [2, 1]"
+                               : k == 8 ? " tune [1, 0, 127]"
+                                        : " jump [0, 0]"));
             if (k >= 2 && k <= 5)
                 entry.setText(to_string(p.actions.empty() ? 1 : p.actions.rbegin()->first + 1) + " " +
                               a[k]);
@@ -3151,6 +3507,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         int i = index(e.getPosition());
         if (i < 0)
             return;
+        if (soundMode() && !e.mods.isPopupMenu() && soundDown(i, e.getPosition(), e.getNumberOfClicks()))
+            return;
         cell = i;
         if (mode == "Note") {
             safe([&] { noteDown(e.getPosition(), e.mods.isPopupMenu()); });
@@ -3218,6 +3576,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             repaint();
             return;
         }
+        if (knob.part || movingSound) {
+            soundDrag(e.getPosition(), e.mods.isShiftDown());
+            return;
+        }
         if (held) {
             noteDrag(e.getPosition());
             return;
@@ -3261,6 +3623,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             repaint();
             return;
         }
+        if (knob.part || movingSound) {
+            safe([&] { soundUp(); });
+            return;
+        }
         if (aimFrom >= 0) {
             auto to = gridCell(e.getPosition());
             aimUp(to == ui::Point<int>(aimFrom % p.w, aimFrom / p.w) ? aimFrom : -1);
@@ -3270,7 +3636,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             safe([&] { commitNotes(); });
         finish();
     }
-    void mouseWheelMove(const ui::MouseEvent &, const ui::MouseWheelDetails &w) override {
+    void mouseWheelMove(const ui::MouseEvent &e, const ui::MouseWheelDetails &w) override {
         if (mode == "Nest") {
             bodyPage += w.deltaY > 0 ? -1 : 1;
             repaint();
@@ -3281,7 +3647,16 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 clamp(historyIndex + (w.deltaY > 0 ? 1 : -1), 0, max(0, int(events.size()) - 1));
             return;
         }
-        zoom(w.deltaY > 0 ? 2 : -2);
+        zoomAt(w.deltaY > 0 ? max(1, sz / 8) : -max(1, sz / 8), e.getPosition());
+    }
+    // Keeps the cell under the pointer where it is.
+    void zoomAt(int delta, ui::Point<int> pt) {
+        int n = clamp(sz + delta, 3, 128);
+        double x = double(pt.x - canvas.getX() - 16 + ox) / sz, y = double(pt.y - canvas.getY() - 16 + oy) / sz;
+        ox = max(0, int(lround(x * n)) - (pt.x - canvas.getX() - 16));
+        oy = max(0, int(lround(y * n)) - (pt.y - canvas.getY() - 16));
+        sz = n;
+        repaint();
     }
     void zoom(int delta) {
         int n = clamp(sz + delta, 3, 128);
@@ -3373,6 +3748,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 notice = "Edit cancelled";
                 repaint();
             }
+            return true;
+        }
+        if (soundMode() && (key == ',' || key == '.') && nudgeNumber(key == '.' ? 1 : -1)) {
+            repaint();
             return true;
         }
         if (mode == "Note" && noteKey(key, mods))
@@ -3563,6 +3942,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     void timerCallback() override {
         if (pendingDial >= 0)
             safe([&] { commitDial(pendingDial); });
+        soundTick();
         if (mode == "Nest")
             selectAtCaret();
         describe();
@@ -3599,7 +3979,9 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         historyIndex = clamp(historyIndex, 0, max(0, int(events.size()) - 1));
         moving.clear();
         live.clear();
+        tuned.clear();
         if (snapshot) {
+            tuned = snapshot->tuned;
             paints = *snapshot->paint;
             for (auto &f : snapshot->fish) {
                 if (!reduced && f.status != "dead")
@@ -3663,19 +4045,33 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         {
             ui::Graphics::ScopedSaveState state(g);
             g.reduceClipRegion(canvas);
+            {
+                auto whole = box(0).withSize(p.w * sz, p.h * sz);
+                auto seen = whole.getIntersection(canvas);
+                g.setColour(sz >= 7 ? line : line.withAlpha(.55f));
+                int step = sz >= 7 ? 1 : 4; // Every fourth line is enough when cells are tiny.
+                for (int x = max(0, (seen.getX() - whole.getX()) / sz / step * step); x <= p.w; x += step)
+                    if (int px = whole.getX() + x * sz; px <= seen.getRight())
+                        g.fillRect(px, seen.getY(), 1, seen.getHeight());
+                for (int y = max(0, (seen.getY() - whole.getY()) / sz / step * step); y <= p.h; y += step)
+                    if (int py = whole.getY() + y * sz; py <= seen.getBottom())
+                        g.fillRect(seen.getX(), py, seen.getWidth(), 1);
+            }
             for (int y = max(0, (oy - 16) / sz); y < min(p.h, (oy + canvas.getHeight()) / sz + 1); y++)
                 for (int x = max(0, (ox - 16) / sz); x < min(p.w, (ox + canvas.getWidth()) / sz + 1);
                      x++) {
                     int i = y * p.w + x;
                     auto a = drag ? preview[i] : p.c[i];
                     int paint = !drag && paints.size() == p.c.size() ? paints[i] : a.p;
+                    if (!paint && a == Cell{})
+                        continue; // The grid lines are drawn once below, so large grids stay quick.
                     auto r = box(i);
                     C c(0xff000000 | rgb(paint));
                     if (mono && paint >= 2)
                         c = C::greyLevel(.25f + .28f * ((paint - 2) / 6));
                     g.setColour(c);
                     g.fillRect(r);
-                    if (sz >= 7) {
+                    if (sz >= 7 || (paint && sz >= 5)) {
                         g.setColour(paint ? ink.withAlpha(.16f) : line);
                         g.drawRect(r);
                     }
@@ -3685,7 +4081,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                             g.drawHorizontalLine(r.getBottom() - 2 - 2 * k, r.getX() + 2,
                                                  r.getRight() - 2);
                     }
-                    if (sz >= 13) {
+                    if (sz >= 10) {
                         g.setColour(c.contrasting());
                         g.setFont(ui::FontOptions(float(min(24, sz - 3))));
                         g.drawText(S::charToString(a.g), r, ui::Justification::centred);
@@ -3697,6 +4093,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                         }
                     }
                 }
+            drawSounds(g);
             if (trails && !reduced) {
                 int count = 0;
                 for (auto it = events.rbegin(); it != events.rend() && count < 40; it++)
@@ -3742,7 +4139,12 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             if (mode == "Select" && first >= 0 && last >= 0)
                 g.drawRect(box(first).getUnion(box(last)), 2);
             if (mode != "Note" || !(held || selectedNote()))
-                g.drawRect(box(cell).expanded(2), 2);
+{
+                auto r = box(cell);
+                if (auto [part, token] = soundAt(cell); token && soundMode())
+                    r = box(shown.at(part).placed.cell).translated(token->x * sz, token->y * sz).withWidth(token->w * sz);
+                g.drawRect(r.expanded(2), 2);
+            }
             if (mode == "Trace" && !events.empty()) {
                 auto &e = events[events.size() - 1 - min(historyIndex, int(events.size() - 1))];
                 g.setColour(C(0xffea6226));
@@ -3896,6 +4298,16 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 info += "    Area " + to_string(z["a"]) + "     Edge " + to_string(z["p"]) + "\nSize " +
                         to_string(z["w"]) + " × " + to_string(z["h"]) + "   Holes " +
                         to_string(z["o"]) + "   Neighbours " + to_string(z["n"]);
+            }
+            if (auto [part, token] = soundAt(cell); part) {
+                auto &s = shown.at(part);
+                info = "Sound   " + p.ins.at(part).name;
+                if (token)
+                    info += "\n" + (token->kind == 'v' ? nest::slot(s.graph, token->node) + "   " : string()) +
+                            patch::label(s.graph, token->node);
+                if (token && token->kind == 'v')
+                    info += s.tunable[token->node] ? "\nDrag up or down, or press , and ."
+                                                   : "\nFixed while playing. Drag to edit";
             }
             text(info, {x, y, inner(), 60}, 14, ink, 3);
             y += 68;

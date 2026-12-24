@@ -16,9 +16,10 @@ A complete 64-bar piece in A minor at 120 bpm, about two minutes before it loops
 * **Lower lanes: the notes.** One column is one sixteenth. A fish waits at the left edge for its cue, then plays the lane. A bar's height picks the pitch from the instrument's scale or chord list, its length sets how long the note holds, and `!` marks each start.
 * **To change a melody**, choose **Note** and drag. A bar's top changes its pitch, its right edge changes its length and its middle moves it. See [Editing notes](../docs/Keyboard.md#editing-notes).
 * **To change the arrangement**, add or clear a signal action on column 0, 4, 8 and so on of a timeline row. The paint there is only a guide.
-* **To change a sound**, double-click any bar with Look, or right-click it with Note.
+* **Right side and below: the sounds.** Every part's sound is on the grid. Scroll to zoom in and drag any number. See [Sounds on the grid](../docs/Keyboard.md#sounds-on-the-grid).
+* **Three fish play the sounds.** They cross the bass, arp and shaker, stepping one number each and jumping back. Those numbers turn yellow.
 
-A lane holds 61 of the 64 sixteenths. The rest gives the fish time to return for its next cue. The pad and bass duck when the kick plays, by reading its meter. Filters open over the song from eight-second sequences.
+A lane holds 61 of the 64 sixteenths. A jump then returns the fish for its next cue. The pad and bass duck when the kick plays, by reading its meter. Filters open over the song from eight-second sequences.
 
 # Crosswinds
 

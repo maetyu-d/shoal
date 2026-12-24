@@ -193,6 +193,23 @@
             ],
             "minItems": 2,
             "maxItems": 2
+          },
+          "patch": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 511
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 511
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
           }
         },
         "additionalProperties": false
@@ -1462,6 +1479,73 @@
             },
             "op": {
               "const": "heading"
+            },
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/operand"
+                },
+                {
+                  "$ref": "#/$defs/operand"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "op",
+            "args"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "op": {
+              "const": "tune"
+            },
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/operand"
+                },
+                {
+                  "$ref": "#/$defs/operand"
+                },
+                {
+                  "$ref": "#/$defs/operand"
+                }
+              ],
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "op",
+            "args"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "op": {
+              "const": "jump"
             },
             "args": {
               "type": "array",

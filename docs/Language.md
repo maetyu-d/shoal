@@ -186,6 +186,8 @@ An operand is an integer, {"ratio":[n,d]}, {"geo":"a"}, {"reg":0}, {"pop":true},
 | sync | event ID | Await next committed signal for that ID |
 | signal | event ID | Broadcast at timestamp commit |
 | spawn | absolute direction index | As * with chosen heading |
+| tune | step, low, high | Add step to the number of an on-grid sound at this cell, in every sounding voice and later ones. Past one limit it restarts at the other. Lasts until reset. Faults on a fixed number, warns where there is none |
+| jump | x, y | On departure move to this cell instead of ahead, without travel cost. Black faults |
 | heading | across, down | Travel in any direction. Values are −512 to 512 cells, not both zero. Down is positive |
 | send | target fish ID, value | Queue mailbox value |
 | recv | none | Pop oldest mailbox value onto stack or block until one arrives |
@@ -333,7 +335,7 @@ Use .shoal, UTF-8 JSON, schema version 1. Require schema, version, grid, instrum
 | grid | width, height, wrapX and wrapY default true, cells array |
 | grid.cells | Sparse tuples [x,y,paint,glyph,actionId]. One printable supported ASCII character or space. Missing cells are white with space and action 0. Duplicate positions invalid |
 | actions | Array of {id,op,args}, default empty |
-| instruments | Array of {id,name,expr,anchor?}. Name is UTF-8 up to 128 bytes. expr is §9 text. anchor is [x,y] |
+| instruments | Array of {id,name,expr,anchor?,patch?}. Name is UTF-8 up to 128 bytes. expr is §9 text. anchor is [x,y]. patch is [x,y], the top-left cell where the sound is shown. Its layout is derived from expr |
 | fish | Array of {id,x,y,dir,instrument?,rate?,stack?,registers?}. dir is E,SE,S,SW,W,NW,N,NE or [across,down] in cells for any other angle. Instrument 0 or absent means unbound. rate defaults [1,1] |
 | stack, registers | Stack array bottom first. Registers array of [key,value] with unique keys. Values are integers, {"ratio":[n,d]} or {"fixedRaw":signedInt32} |
 | extensions | Optional object preserved verbatim as JSON data |

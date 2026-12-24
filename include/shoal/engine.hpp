@@ -1,5 +1,5 @@
 #pragma once
-#include "dsp.hpp"
+#include "patch.hpp"
 namespace shoal {
 
 struct Fish : Start {
@@ -13,6 +13,7 @@ struct Fish : Start {
     Id frac = 0;
     string status = "ready";
     int sourcePaint = 0, phase = 0, from = -1, area = 0, body = -1, in = 0;
+    int jump = -1;
     bool bridge = false, gate = false, trig = false, sustain = false;
     Action captured;
     Cell cell;
@@ -52,6 +53,7 @@ struct Engine {
     Engine(Project src, int hz = 48000) : p(std::move(src)), fs(hz) {
         for (auto &[id, z] : p.ins)
             graphs.emplace(id, Graph(z.expr, hz));
+        placePatches();
         for (auto &[id, z] : p.starts) {
             nextId = max(nextId, U(id) + 1);
             auto &f = fish[id];
@@ -165,7 +167,47 @@ struct Engine {
         }
         f.body = b;
     }
+    // Sounds shown on the grid, and the numbers fish have changed since the run began.
+    map<Id, patch::Placed> patches;
+    map<pair<Id, int>, float> tuned;
+    void placePatches() {
+        patches.clear();
+        for (auto &[id, z] : p.ins)
+            if (z.patch >= 0)
+                patches[id] = patch::place(graphs.at(id), z.patch, p.w);
+    }
+    void tune(Fish &f, double step, double low, double high) {
+        check(isfinite(step) && low <= high && abs(low) <= 1e6 && abs(high) <= 1e6, "E_RANGE tune");
+        for (auto &[id, z] : patches) {
+            auto *t = z.at(p.w, f.pos);
+            if (!t || t->kind != 'v')
+                continue;
+            auto &g = graphs.at(id);
+            check(patch::tunable(g, t->node), "E_TYPE this number is fixed");
+            double v = double(g.nodes[t->node].value) + step;
+            // Past one end it starts again from the other.
+            v = v > high + 1e-6 ? low : v < low - 1e-6 ? high : clamp(v, low, high);
+            g.tune(t->node, float(v));
+            tuned[{id, t->node}] = float(v);
+            for (auto &[who, voice] : voices)
+                if (voice.id == id)
+                    voice.active.tune(t->node, float(v));
+            return;
+        }
+        emit(f, "warning", "no number here to tune", f.stack);
+    }
     void depart(Fish &f) {
+        if (f.jump >= 0) {
+            check(p.c[f.jump].p != 1, "E_PAINT jump");
+            f.from = f.pos;
+            f.sourcePaint = p.c[f.pos].p;
+            f.area = p.label[f.pos] < 0 ? 0 : p.bodies[p.label[f.pos]].cells.size();
+            f.pos = f.jump;
+            f.jump = -1;
+            f.bridge = false;
+            f.phase = 0;
+            return;
+        }
         for (int k = 0; k < 4; k++) {
             Start way;
             way.d = f.d;
@@ -499,7 +541,13 @@ struct Engine {
             f.face((op == "|") + 2 * (pop().n != 0));
         else if (op.size() == 1 && string(">v<^").find(op) < 4)
             f.face(int(string(">v<^").find(op)));
-        else if (op == "heading")
+        else if (op == "tune")
+            tune(f, v[0].real(), v[1].real(), v[2].real());
+        else if (op == "jump") {
+            int i = p.at(arg(0), arg(1));
+            check(i >= 0 && p.c[i].p != 1, "E_PAINT jump");
+            f.jump = i;
+        } else if (op == "heading")
             f.aim(arg(0), arg(1));
         else if (op == "*" || op == "spawn") {
             int d = op == "*" ? (f.d + 1) % 4 : arg(0);
@@ -626,7 +674,7 @@ struct Engine {
                     }
                     break;
                 case 3:
-                    if (p.travel.n) {
+                    if (p.travel.n && f.jump < 0) {
                         phase = "travel";
                         op = "wait";
                         sleep(f, p.travel);
@@ -803,7 +851,14 @@ struct Engine {
         }
         check(bytes <= 128 * 1024 * 1024, "E_MEMORY");
         install(std::move(next));
+        // An unchanged sound keeps what fish have done to it.
+        for (auto &[id, g] : graphs)
+            if (compiled.count(id) && compiled.at(id).source == g.source)
+                compiled.at(id) = std::move(g);
+            else
+                erase_if(tuned, [id = id](auto &t) { return t.first.first == id; });
         graphs = std::move(compiled);
+        placePatches();
         for (Id id : changing)
             activate(fish.at(id), voices.at(id), 128);
         if (!fish.empty()) {

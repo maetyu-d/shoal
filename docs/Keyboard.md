@@ -46,6 +46,25 @@ Each panel has a title bar and a frame. Drag the bar with a grip between two pan
 
 Double-click a bar to return it to its usual size, or choose File → Reset panel sizes for all of them. You can also Tab to a bar and use the arrow keys. Shoal remembers the sizes when you quit. The Panel button (H) hides the side panel. Below 1050 pixels wide the window starts with it hidden.
 
+## Sounds on the grid
+
+Choose **File → Put sounds on the grid** to lay every instrument out in ordinary cells beside the notes. Spring Tide opens this way. Each row is one operator, indented under the one it feeds. Numbers are white boxes. A small coloured square is an input that continues on a row below.
+
+With **Look** or **Note** chosen:
+
+| Do this | Result |
+|---|---|
+| Drag a number up or down | Changes it. Hold Shift for fine steps |
+| Comma or Period | Steps the number under the cursor |
+| Drag a sound's title | Moves the sound |
+| Double-click | Opens that operator or number in Nest |
+
+One drag is one undo entry and works while playing. Scroll to zoom toward the pointer. Words appear in cells from 9 pixels wide.
+
+**Fish can play a sound.** Send one across a number and place **Act → Change the number here** on it. `tune [4, 50, 78]` adds 4 each time and returns to 50 after 78. **Act → Jump to a cell** (`jump [0, 5]`) sends the fish back for another pass. Changed numbers turn yellow. They last until Stop and are never written into the project. Grey numbers, such as the size of a delay, cannot change while sounding.
+
+Where there is no room the grid grows past an edge that does not wrap, behind two black lines, so fish keep their old paths. A grid that wraps both ways cannot grow. **File → Take sounds off the grid** removes the display and keeps the sounds.
+
 ## Editing notes
 
 Choose **Note** (N) in a project laid out as rows of bars, such as Spring Tide. Click a bar to select it. The panel names its pitch when height selects one from the instrument's scale or chord list.

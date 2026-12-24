@@ -488,19 +488,7 @@ struct Graph {
                 if (!all_of(n.args.begin(), n.args.end(),
                             [&](int j) { return nodes[j].op.empty() || nodes[j].folded; }))
                     continue;
-                float a = child(n, 0).value, b = child(n, 1).value;
-                if (n.op == "div" && abs(b) < 1e-12)
-                    continue;
-                float v = 0;
-                if (n.op == "mix") {
-                    for (int k : n.args)
-                        v += nodes[k].value;
-                } else
-                    v = n.op == "add" ? a + b : n.op == "sub" ? a - b : n.op == "mul" ? a * b : a / b;
-                if (isfinite(v)) {
-                    n.value = fpclassify(v) == FP_SUBNORMAL ? 0 : v;
-                    n.folded = true;
-                }
+                n.folded = fold(n);
             }
             memory +=
                 sizeof(Graph) + source.capacity() + order.capacity() * sizeof(int) + ids.size() * 64;
@@ -516,6 +504,28 @@ struct Graph {
                                 to_string(line) + ", column " + to_string(column) + " near " +
                                 source.substr(offset, 36));
         }
+    }
+    bool fold(Node &n) {
+        float a = child(n, 0).value, b = child(n, 1).value;
+        if (n.op == "div" && abs(b) < 1e-12)
+            return false;
+        float v = 0;
+        if (n.op == "mix") {
+            for (int k : n.args)
+                v += nodes[k].value;
+        } else
+            v = n.op == "add" ? a + b : n.op == "sub" ? a - b : n.op == "mul" ? a * b : a / b;
+        if (!isfinite(v))
+            return false;
+        n.value = fpclassify(v) == FP_SUBNORMAL ? 0 : v;
+        return true;
+    }
+    // Changes a number in a sounding graph. The source text keeps the authored value.
+    void tune(int leaf, float v) {
+        nodes.at(leaf).value = v;
+        for (int i : order)
+            if (nodes[i].folded)
+                fold(nodes[i]);
     }
     void prepare(int fs, Id seed, Id fish, Id ins) {
         for (auto &n : nodes) {

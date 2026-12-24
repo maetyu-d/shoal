@@ -168,8 +168,115 @@ void headingTests() {
     j["fish"][0]["dir"] = {-5, 5};
     check(canonical(j)["fish"][0]["dir"] == "SW", "Canonical diagonal");
 }
+void patchTests() {
+    // Every node of every example appears once, inside the sound, without overlap.
+    for (string name : {"SpringTide", "TidalGlass", "Undertow", "Crosswinds", "Crosscurrent"}) {
+        auto p = decode(load("../../examples/" + name + ".shoal"));
+        for (auto &[id, z] : p.ins)
+            for (int room : {14, 20, 26, 99}) {
+                Graph g(z.expr);
+                auto l = patch::layout(g, room);
+                set<pair<int, int>> used;
+                map<int, int> shown;
+                for (auto &t : l.tokens) {
+                    check(t.x >= 0 && t.x + t.w <= l.w && t.y > 0 && t.y < l.h, "Token inside");
+                    for (int k = 0; k < t.w; k++)
+                        check(used.insert({t.x + k, t.y}).second, "Token overlap");
+                    shown[t.node] += t.kind != '+';
+                }
+                for (int i = 0; i < int(g.nodes.size()); i++)
+                    if (patch::isNumber(g.nodes[i]))
+                        check(shown[i] == 1 || !patch::tunable(g, i), "Number shown");
+            }
+    }
+    auto j = blank(30, 6);
+    j["settings"]["travel"] = {1, 1};
+    j["instruments"] = J::array({J{{"id", 1},
+                                   {"name", "T"},
+                                   {"expr", "(out@1 (mul@2 (gate@3) (add@4 0.25 0.25)))"},
+                                   {"patch", {1, 1}}}});
+    auto p = decode(j);
+    auto placed = patch::place(Graph(p.ins.at(1).expr), p.ins.at(1).patch, p.w);
+    int leaf = -1;
+    for (int i = 0; i < p.w * p.h; i++)
+        if (auto *t = placed.at(p.w, i); t && t->kind == 'v' && leaf < 0)
+            leaf = i;
+    check(leaf >= 0, "Patch number");
+    // The fish starts the voice, crosses the number, then jumps back in the same instant.
+    int row = leaf / p.w, x = leaf % p.w;
+    j["fish"] = J::array({J{{"id", 1}, {"x", x - 1}, {"y", row}, {"dir", "E"}, {"instrument", 1}}});
+    j["actions"] = J::array({J{{"id", 1}, {"op", "tune"}, {"args", {{{"ratio", {1, 4}}}, 0, 1}}},
+                             J{{"id", 2}, {"op", "jump"}, {"args", {x - 1, row}}}});
+    j["grid"]["cells"] = J::array({J{x - 1, row, 0, "!", 0}, J{x, row, 0, " ", 1}, J{x + 1, row, 0, " ", 2}});
+    Engine e(decode(j));
+    vector<float> heard;
+    vector<Stereo> buf(6000);
+    for (int k = 0; k < 10; k++) {
+        e.render(buf);
+        heard.push_back(buf[3000].l / float(.125));
+    }
+    // One step before the number, then one step on it, two steps a lap. Past 1 it wraps to 0.
+    vector<float> want{.5f, .75f, .75f, 1, 1, 1.25f, 1.25f, .25f, .25f, .5f};
+    for (size_t k = 0; k < want.size(); k++)
+        check(abs(heard[k] - want[k]) < 1e-5, "Tuned level " + to_string(k) + " " + to_string(heard[k]));
+    check(!e.failed && e.tuned.size() == 1 && e.p.ins.at(1).expr == p.ins.at(1).expr, "Source untouched");
+    // An edit elsewhere keeps the tuning. A new sound drops it.
+    auto compiled = [&](const Project &q) {
+        map<Id, Graph> m;
+        for (auto &[id, z] : q.ins)
+            m.emplace(id, Graph(z.expr));
+        return m;
+    };
+    auto before = e.p, after = before;
+    after.c[0].p = 9;
+    e.edit(before, after, compiled(after));
+    check(e.tuned.size() == 1, "Tuning kept");
+    before = e.p;
+    after = before;
+    after.ins.at(1).expr = "(out@1 (mul@2 (gate@3) (add@4 0.5 0.25)))";
+    e.edit(before, after, compiled(after));
+    check(e.tuned.empty(), "Tuning dropped");
+    // Any number that may be tuned survives any value.
+    mt19937 random(9);
+    for (string name : {"SpringTide", "Undertow", "TidalGlass"}) {
+        auto q = decode(load("../../examples/" + name + ".shoal"));
+        for (auto &[id, z] : q.ins) {
+            Graph g(z.expr);
+            g.prepare(48000, 1, 1, id);
+            Fish f;
+            f.gate = f.trig = true;
+            auto meter = [](Id, const string &) { return V::fixed(.1); };
+            for (int k = 0; k < 40; k++) {
+                int i = int(random() % g.nodes.size());
+                if (patch::tunable(g, i))
+                    g.tune(i, float(int(random() % 2001) - 1000) * (random() % 2 ? .01f : 1000.f));
+                for (int s = 0; s < 50; s++) {
+                    auto v = g.process(48000, q, f, meter);
+                    check(isfinite(v.l) && isfinite(v.r), "Tuned output");
+                }
+            }
+        }
+    }
+    // Growing the grid leaves every fish's path and the sound as they were.
+    for (string name : {"Crosscurrent", "Undertow", "GlassKeys"}) {
+        auto was = load("../../examples/" + name + ".shoal"), now = was;
+        check(showSounds(now) == int(was["instruments"].size()) && !showSounds(now), "Sounds placed");
+        Engine a(decode(was)), b(decode(now));
+        vector<Stereo> x(96000), y(96000);
+        a.render(x);
+        b.render(y);
+        for (size_t i = 0; i < x.size(); i++)
+            check(x[i].l == y[i].l && x[i].r == y[i].r, "Same sound on a larger grid");
+        save("patch-round-trip.tmp", now);
+        check(decode(load("patch-round-trip.tmp")).ins.at(1).patch == decode(now).ins.at(1).patch, "Patch saved");
+        filesystem::remove("patch-round-trip.tmp");
+    }
+    auto both = load("../../examples/Crosswinds.shoal");
+    rejects([&] { showSounds(both); });
+}
 int main() {
     noteTests();
+    patchTests();
     headingTests();
     using namespace nest;
     Graph pairGraph("(stereo@1 (wave@8 440) (mul@3 (gate@7) 1))");

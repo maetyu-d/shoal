@@ -119,6 +119,7 @@ struct Transport {
         int revision;
         shared_ptr<const vector<int>> paint;
         vector<Reading> fish;
+        map<pair<Id, int>, float> tuned;
     };
     bool inspectEnabled = false;
     deque<shared_ptr<const Inspection>> inspections;
@@ -138,6 +139,7 @@ struct Transport {
                 paint->push_back(c.p);
             s->paint = std::move(paint);
         }
+        s->tuned = e.tuned;
         s->fish.reserve(e.fish.size());
         for (auto &[id, f] : e.fish) {
             auto &r = s->fish.emplace_back(Reading{id, f.pos, f.d, f.in, f.gate, f.due, f.status,

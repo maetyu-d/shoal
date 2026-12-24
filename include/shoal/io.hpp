@@ -65,7 +65,7 @@ inline Action parseAction(const J &a) {
         {"yield", 0},   {"sample", 2},  {"until", 4}, {"sync", 1},   {"signal", 1},  {"spawn", 1},
         {"send", 2},    {"recv", 0},    {"paint", 3}, {"erase", 2},  {"hue", 3},     {"invert", 2},
         {"move", 4},    {"clone", 4},   {"turn", 3},  {"mirror", 3}, {"grow", 2},    {"shrink", 2},
-        {"die", 0},     {"heading", 2}};
+        {"die", 0},     {"heading", 2}, {"tune", 3}, {"jump", 2}};
     Action r{a.at("op")};
     check(arities.count(r.op) && a.at("args").size() == arities.at(r.op), "E_ARITY " + r.op);
     for (auto &v : a.at("args")) {
@@ -187,7 +187,7 @@ inline Project decode(const J &j) {
         for (size_t index = 0; index < j.at("instruments").size(); ++index) {
             auto &a = j.at("instruments").at(index);
             where = "/instruments/" + to_string(index);
-            fields(a, "id name expr anchor");
+            fields(a, "id name expr anchor patch");
             Id id = num(a.at("id"), 1);
             check(!p.ins.count(id) && p.ins.size() < 256);
             Ins z{a.at("name"), a.at("expr")};
@@ -196,6 +196,11 @@ inline Project decode(const J &j) {
                 auto &v = a.at("anchor");
                 check(v.size() == 2);
                 z.anchor = pos(v[0], v[1]);
+            }
+            if (a.contains("patch")) {
+                auto &v = a.at("patch");
+                check(v.size() == 2);
+                z.patch = pos(v[0], v[1]);
             }
             where += "/expr";
             Graph graph(z.expr);

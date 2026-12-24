@@ -117,3 +117,6 @@ The side panel, Bodies and Expression panes now have draggable dividers, title b
 
 ## Unreleased • Fish in any direction
 A fish can now hold any heading from 1 to 512 cells across and down. `dir` accepts eight compass names or `[across, down]`, and the `heading` action steers during playback. The Fish tool aims by dragging. Added the Crosswinds demo. Unit tests cover 224 angles, wrapping, walls, mirrors and file round trips. Sound over 10 seconds and traces over 2 seconds match the previous engine exactly for all 13 earlier examples and fixtures. Files that use the new headings do not open in older builds. The JSON schema was updated by hand and not checked, because `jsonschema` is not installed here.
+
+## Unreleased • Sounds on the grid
+Instruments can be shown and edited in grid cells through an optional `patch` position. `include/shoal/patch.hpp` derives the layout from the expression text, which stays the only source. New actions `tune` and `jump` let fish change numbers and loop. Spring Tide is now 147 x 103 with all twelve sounds on the grid. Without its three tuning fish it renders 136 seconds identically to the 64 x 70 version. The 13 other examples and fixtures match the previous engine exactly over 10 seconds of sound and 2 seconds of trace. Files that use these fields do not open in older builds. No speaker check.

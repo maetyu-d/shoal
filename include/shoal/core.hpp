@@ -134,6 +134,7 @@ struct Grid {
 struct Ins {
     string name, expr;
     int anchor = -1;
+    int patch = -1; // Top-left cell of the sound when it is shown on the grid.
 };
 struct V {
     int n = 0, d = 1;
