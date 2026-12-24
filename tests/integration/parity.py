@@ -38,7 +38,8 @@ with tempfile.TemporaryDirectory() as d:
  marker=target/"original"
  marker.write_bytes(b"preserve")
  failure=subprocess.run([exe,"canonicalize","feedback.shoal","--out",target,"--force"],capture_output=True)
- assert failure.returncode==5 and marker.read_bytes()==b"preserve"
+ assert marker.read_bytes()==b"preserve"
+ assert failure.returncode==5,(failure.returncode,failure.stderr)
  assert not list(target.parent.glob("existing.shoal.tmp.*"))
  bad=json.loads(pathlib.Path("feedback.shoal").read_text())
  bad["instruments"][0]["expr"]="(out\n (mul 1))"

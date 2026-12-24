@@ -155,8 +155,8 @@ int main(int argc, char **argv) {
                       {"correction", correction}}
                  << '\n';
         cerr << s << '\n';
-        return s.starts_with("usage")                                 ? 2
-               : s.starts_with("E_IO") || s.starts_with("filesystem") ? 5
-                                                                      : 3;
+        // The wording of filesystem errors differs between platforms, so test the type.
+        bool io = s.starts_with("E_IO") || dynamic_cast<const filesystem::filesystem_error *>(&e);
+        return s.starts_with("usage") ? 2 : io ? 5 : 3;
     }
 }
