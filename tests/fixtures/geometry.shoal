@@ -1,0 +1,13 @@
+{
+  "schema": "shoal",
+  "version": 1,
+  "grid": {
+    "width": 5, "height": 1, "wrapX": false, "wrapY": false,
+    "cells": [
+      [0,0,8," ",0], [1,0,8," ",0], [2,0,9," ",0],
+      [3,0,15,":",0], [4,0,0,"@",0]
+    ]
+  },
+  "instruments": [],
+  "fish": [{"id":1,"x":0,"y":0,"dir":"E"}]
+}

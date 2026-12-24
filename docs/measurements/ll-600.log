@@ -1,0 +1,7 @@
+voices=16 rate=48000 block=256 target=512 heavy=0
+renderer deadline=1 consumer deadline=1
+seconds=600 CPU%=6.2565 FIFO min/mean/max=512/512/512 underruns=0
+callbacks=112500 consumed=28800000 requested=28800000
+missing=0 consumer gap us p99/max=5354.25/5414.54 max lateness us=99.041 sub-ms reads=0 underruns on sub-ms reads=0 worker gap max us=660.75 max worker span incl lock us=646.875
+render us p99=603.792 max=31178.8
+peak RSS bytes=2752512

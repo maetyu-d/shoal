@@ -1,0 +1,5 @@
+voices=16 rate=48000 block=256 target=24000 heavy=0
+seconds=600.001 CPU%=10.777 FIFO min/mean/max=7744/23959.9/24000 underruns=0
+missing=0 consumer gap us p99/max=6648.42/96666.2 max lateness us=91997.9 sub-ms reads=885 underruns on sub-ms reads=0 worker gap max us=154899 max worker span incl lock us=99822.7
+render us p99=802.458 max=24916.7
+peak RSS bytes=2949120

@@ -1,0 +1,3 @@
+device=MacBook Air Speakers type=CoreAudio rate=48000 buffer=512 latency=1620 activeOutputs=2
+target=1024 callbacks=188 frames=96000 peak=0.02500000 mismatches=0 underruns=0 missing=0 driverXRuns=0 maxWorkerGapUs=649.6
+Device test passed

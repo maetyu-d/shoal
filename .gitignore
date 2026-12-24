@@ -1,0 +1,8 @@
+/build/
+/core/
+/desktop/
+/debug/
+/release/
+/sanitizers/
+.DS_Store
+*.wav

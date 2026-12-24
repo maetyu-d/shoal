@@ -1,0 +1,32 @@
+name: Shoal
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            desktop: 'OFF'
+          - os: windows-latest
+            desktop: 'ON'
+          - os: macos-latest
+            desktop: 'ON'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DSHOAL_FETCH=ON -DSHOAL_BUILD_DESKTOP=${{ matrix.desktop }} -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel 2
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shoal-Windows-x64
+          path: |
+            build/Shoal_artefacts/Release/Shoal.exe
+            build/Release/shoal_cli.exe
+            THIRD_PARTY.md
+            docs/licenses/
+          if-no-files-found: error

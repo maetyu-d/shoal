@@ -1,0 +1,14 @@
+{
+  "schema": "shoal",
+  "version": 1,
+  "grid": {
+    "width": 5, "height": 1, "wrapX": false, "wrapY": false,
+    "cells": [
+      [0,0,0,"!",0], [1,0,0,"~",1], [2,0,0,"~",0],
+      [3,0,0,"@",0]
+    ]
+  },
+  "actions": [{"id":1,"op":"yield","args":[]}],
+  "instruments": [{"id":1,"name":"Meter test","expr":"(out@1 0.015625)"}],
+  "fish": [{"id":1,"x":0,"y":0,"dir":"E","instrument":1}]
+}

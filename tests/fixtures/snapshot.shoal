@@ -1,0 +1,18 @@
+{
+  "schema": "shoal",
+  "version": 1,
+  "grid": {
+    "width": 3, "height": 3, "wrapX": false, "wrapY": false,
+    "cells": [
+      [0,0,0,"p",0], [1,0,0,"@",0],
+      [0,1,0,"p",0], [1,1,0,"@",0],
+      [0,2,0,"g",0], [1,2,0,"@",0]
+    ]
+  },
+  "instruments": [],
+  "fish": [
+    {"id":3,"x":0,"y":2,"dir":"E","stack":[2,2]},
+    {"id":2,"x":0,"y":1,"dir":"E","stack":[12,2,2]},
+    {"id":1,"x":0,"y":0,"dir":"E","stack":[8,2,2]}
+  ]
+}

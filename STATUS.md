@@ -1,0 +1,119 @@
+# Shoal 0.1.8 • Apple silicon development build
+
+The default two-block simulator passed ten minutes with zero underruns. Both the producer and simulated device received macOS deadline scheduling. Two normal-priority device controls suffered long pauses and failed. See [measurements](docs/Verification.md) and [Nest editor controls](docs/Keyboard.md).
+
+## Open release requirements
+
+* The user-selectable 500 ms prefill trades control latency for stability. Low-latency operation during long scheduling stalls is unresolved. The next regression case is a sustained hardware run with independent producer and Core Audio timestamps.
+* The worker can allocate when editing, tracing, activating graphs and rebuilding geometry. The DSP budget is conservative in some places and does not measure every allocator overhead. Apply waits for acknowledgement. The callback stays lock-free.
+* Numeric IDs still use uint32 aliases internally. The debug event cursor retains a five-second safety cap. Edits between atomic debug phases cannot be reconstructed by a frame-only recording. Some edge cases in repeated same-frame binding, source diagnostics, warning coverage and accessibility remain unverified.
+* No independent acoustic, full screen-reader, physical device hot-swap, long hardware stress or exhaustive UI/fuzz test was performed. Apple silicon macOS 26.4.1 only. Intel, Windows and Linux CI definitions have not been run remotely. No Windows binary was produced. Signing is ad hoc, without Developer ID or notarization. Revision-two extensions remain out of scope.
+
+## Historical milestone log
+
+M0 • Ninja, local dependencies. cmake -B build -DSHOAL_JSON_DIR=... then cmake --build build and ctest --test-dir build. Smoke passed. Next fixture parsing.
+M1 • Four fixture round trips, ring and palette passed. Next VM continuations.
+M2 • A/D, loop budget, fractions and arithmetic passed. Next concurrent writes.
+M3 • Snapshot B in both orders and rendezvous passed. Next feedback and DSP.
+M4 • C, chunk parity, DSP forms, arity and cycle checks passed. Next FIFO.
+M5 • Release arm64 JUCE app linked. FIFO guard, worker parity, reset and million-frame queue passed. Hardware unverified. Next canvas and stepping.
+M6 • Five suites and app --self-test passed. Editor recreated A and D, stepped, undid and redid edits and rendered at two widths. Next live graph edits.
+M7 • Live nested operand replacement and text edit, undo, redo, panic, rejected graph, captured glyph and crossfade tests passed. Next packaging and verification.
+M8 • Development package built for macOS arm64. App self-test, signature verification, six headless suites under ASan/UBSan and separate queue/worker TSan checks passed. See docs/Verification.md for scope, measurements and failures.
+
+M8 release check • All six Release suites passed. The packaged app passed --self-test and the packaged CLI passed the integration suite. The ten-minute 16-voice simulated baseline recorded 1,663 underruns during concurrent builds and tests. The 20-second optimized write stress run recorded 11. The zero-underrun performance gate remains open. Next diagnostic case is a dedicated real-device timing run with worker wake latency and callback cadence recorded separately.
+
+The final 30-second baseline without concurrent builds also recorded 11 underruns. See docs/Verification.md.
+
+## Follow-up • transport reliability
+
+Reopened M5/M8. Original hardware path had no counters beyond FIFO underflow. The benchmark used absolute deadlines without reporting callback bursts. Investigating worker scheduling and buffer reserve separately. Keep original two-block test for comparison.
+Initial scheduling change • high-priority macOS producer and monotonic wait. The 15-second 512-frame trial had zero underruns, 5.49 ms maximum worker gap. Started matched 600-second two-block and 128 ms reserve tests. Both use the original absolute deadline consumer.
+MacBook Air Speakers • actual CoreAudio playback, 48 kHz, 512-frame blocks, device output latency reported as 1620 samples. 96,000 stereo frames compared across 188 callbacks. Peak 0.025, zero sample differences, zero FIFO underflows, zero driver xruns. This verifies the device path up to the output buffer, not room acoustics.
+Follow-up • bounded renderer command queue, late flags, cancellation on reset, configurable reserve, immutable audible snapshots and independent Draft 2020-12 fixture validation implemented. Queue/format/snapshot tests and four positive/negative schema pairs passed.
+Follow-up • tested large clock products, 32-bit signal IDs, suspension retry, dead-slot reclamation without ID reuse, foldable arithmetic, expression round trips and diagnostic source location. Added painted-body live/copy insertion and subtree drop previews to Nest.
+
+Release candidate 0.1.1 • ASan and UBSan passed six suites including expanded semantic checks. The desktop smoke test passed with nested body slots enabled. Added reset-safe suspended-fish retry and replay. Added an independent schema runner, failed-replacement regression and CI build definitions for Windows, Linux and macOS. Non-local CI has not run.
+
+0.1.1 package verification • all six Release tests passed, including failed atomic replacement and diagnostic location tests. Queue stress and transport passed ThreadSanitizer. The signed app passed --self-test. The second --device-test on the signed app matched 96,000 frames across 188 callbacks on MacBook Air Speakers with zero driver xruns, missing samples or FIFO underruns. The 20-second 128 ms write stress case passed with zero underruns.
+
+Loaded paired trials completed • 600 seconds each at 48 kHz / 256 frames. Two blocks recorded 2,172 underflows and 128 ms recorded 321. Consumer stalls reached 338 ms during concurrent builds. The signed app passed another Core Audio device check. Starting a dedicated 128 ms trial of the packaged executable with no competing builds.
+Isolated packaged run • 600 s, 128 ms reserve, 213 underruns, 51,008 missing frames. Worker and consumer gaps both reached 204 ms. Testing an opt-in 500 ms high protection mode for this workload.
+
+Final benchmark • packaged 500 ms mode ran 600.001 seconds with 16 voices, 48 kHz, 256 frames. All 112,500 reads completed with zero underruns and zero missing frames. This is an optional high-latency pass. The default two-block performance requirement remains open. Final CoreAudio test on signed app passed all 96,000 stereo frames with zero driver xruns.
+
+Final verification • all six Release and ASan/UBSan suites passed, plus TSan worker and queue checks. Package contains the desktop application, CLI, benchmark, fixtures, playback guide and raw results.
+
+Crosscurrent demo • added an editable example and embedded File menu entry. A 30-second CLI trace at 48 kHz confirmed both signal-dependent branches without faults.
+The Crosscurrent standalone app passed the desktop self-test including the second route indicator. Verified the rendered UI snapshot.
+
+## Low-latency pass
+Reopened the two-block failure. Keep exactly 512 queued frames at 48 kHz / 256, preserve all missed reads and absolute deadlines. First measure producer scheduling and remove work from render spans, then run the ten-minute gate before editor changes.
+
+Audio candidate • Precompiled DSP opcodes, fixed meter slots, bounded Mach time constraints for renderer and simulated device. The 25 s probe reported 0 underruns, 512 minimum fill, 0.191 ms p99 offline render. Both macOS deadline requests were accepted. The simulator keeps absolute deadlines, callback count, catch-up reads and frame counters. Added a legacy normal-priority consumer option for comparison.
+Six Release suites passed including exact scalar/span parity. Started the isolated 600-second Release gate with no buffer override. Required 112,500 callbacks and 28,800,000 stereo frames.
+Two-block deadline run passed • 600 s, 16 voices, 48 kHz, 256-frame callbacks, target 512. All 28,800,000 frames consumed. Zero missing frames. Starting 600 s comparison with original consumer priority and identical renderer.
+Legacy control interrupted • both threads had a 357 s gap, 55,665 catch-up underruns. Retaining all counts. Retrying without changing any settings.
+Control retry • 916.4 s gap on both threads, 94,570 missed reads. No clean legacy comparison. Deadline run passed the default 512-frame gate. Starting graphical editor improvements after the benchmark.
+Nest editor builds with operator menus, subtree navigation, numeric drafts and linked selections. Added desktop checks for selection, wrapping, draft isolation and invalid input recovery.
+All six Release and six ASan/UBSan tests passed. Desktop self-test passed including the new Nest checks. Inspected the 1280 × 820 preview. Packaging 0.1.2 for device verification.
+Packaged 0.1.2 device check • Two attempts captured zero frames. The previous 0.1.1 package also captured zero. With caffeinate -diu for the test, Core Audio on MacBook Air Speakers passed at 48 kHz, 512-frame callbacks and 1,024 queued frames. All 96,000 stereo frames matched offline, 188 callbacks, no underruns, missing frames or new driver xruns. Maximum worker gap 281.9 µs. This verifies two seconds of callback output only. Sleep and resume remain unverified.
+
+## Graphical editing • 0.1.3
+Building explicit placement for occupied slots, including keyboard and click alternatives to dragging. Preserve IDs and validate each proposed tree before updating the draft.
+Added a placement toolbar with Swap, Move here, Mix here and Cancel, compiler-validated destinations, branch highlighting and draft-only keyboard actions. Checking integration and placement tests.
+
+0.1.3 built and ad hoc signed for Apple silicon. Added graphical hover previews, keyboard placement, cancellation and compiler checks. Move and Mix leave zero at the source. Apply stays disabled during placement. Six Release and six ASan/UBSan suites passed, including the placement matrix. Desktop self-test passed with Crosscurrent, including preview isolation, invalid targets, keyboard Mix, Swap and draft discard. Inspected the placement screenshot. Physical mouse gestures were not separately tested. The benchmark and device results above are from 0.1.2. No changes to audio engine or scheduling in 0.1.3.
+
+## Crosscurrent Synth
+Separate demo project with a parallel pulse layer, adjustable width and level, and the original gate, envelope and RMS branch. Adding Nest startup and a graphical Apply/Undo regression.
+Six Release tests and desktop tests passed. Verified both routes by trace, pulse slider Apply and Undo by desktop test, and packaged startup in the running app with the correct instrument, anchor and 0.18 slider selected. Playback left stopped.
+
+## 0.1.4 synthesis
+Added FM, state-variable filters, saturation and ADSR to the graph compiler and Nest. Checking transfer functions and envelope timing before connecting live controls.
+FM project validated. CLI trace shows Fish 2 taking the west path at frame 36,000 and east at 270,000. Added live parameter binding for up to six numeric leaves, 25 Hz drag coalescing, end-of-gesture flush and grouped undo. Added desktop tests for live edits with playback running.
+0.1.4 Release and ASan/UBSan suites passed (six each). Desktop self-test passed including three live updates, grouped Undo while running, and the FM branch check. Inspected the Nest screenshot. Signed the standalone Crosscurrent FM build ad hoc and verified the signature. No new hardware or 10-minute benchmark run for this revision. Independent Shoal operators, no Shlisp compatibility claim.
+
+## 0.1.5 • Fish and Shlisp port
+Using pblasser/shbobo 652fa52ce0e46e027d601f3a3ad5d82889b6f8d6. Fish juliaTokes.txt and Shlisp tokes.c agree on the target operators. Port the signed Wanilla branches from shmat. Supersede the experimental independent 0.1.4 operators and keep Shoal's original operators compatible. Include both upstream notices.
+Wanilla-only pass completed all six Release tests and desktop self-test. SHLsp_extended a0f0c62a745c25996c160fd8744f12937a186612 provides a separate desktop model. Ported its horse, press, reflect, zither and multi-stage envelope into Extended. Added a separate project and regression checks. Retained the MIT notice.
+Combined Release suites passed 6/6. Desktop regression and ASan/UBSan matrix passed. Direct comparison with the pinned Extended evaluator returned zero maximum absolute error over 96,000 frames (horse, press and envelope with aligned trigger edges). Fixed optional multiplier labels and compact parameter captions after reviewing the screenshots.
+Final Release tests passed 6/6. Desktop checks passed again after the label adjustment. Both patches validated and took both branches in CLI traces. Crosscurrent Wanilla.app is ad hoc signed for Apple silicon. No physical Shnth validation, new ten-minute benchmark or speaker verification for this release.
+
+## Tidal Glass • 0.1.6
+Combined the eight Wanilla and five Extended operators in a stereo patch using the existing Crosscurrent grid. CLI validation passed. Fish 2 took the west and east routes at frames 36,000 and 270,000. Added six bound controls, four live presets and desktop regression checks.
+Release tests passed 6/6. Desktop test checked four 300,000-frame stereo renders, peaks 0.026195, 0.033699, 0.022752 and 0.031781. Verified live preset change and Undo with transport running. Inspected the 1440 × 900 Nest view and verified the ad hoc signature. No physical speaker or long-duration benchmark run for this demo.
+
+## Quartet
+Sound supplied four consecutive eight-second phrases. Retain the audio as the melodic source. Process each through all four Tidal Glass signal paths, then rotate the assignments every eight seconds. The fourth phrase includes some backing sound.
+Recording-based approach cancelled before packaging. Removed the file player and audio-input processing code from the project. Switching to note input with four live graphs and sample-clock preset rotation. No audio material will be included.
+Quartet now uses Sound-derived event timings and detected pitch classes. C-major sieve admits 0, 2, 4, 5, 7, 9, 11. No sample data is embedded. Each line passes to the next live preset at eight-second boundaries. Pitch-class candidates are from a single generated take, not independent uniform draws.
+Desktop Quartet test passed a complete 32-second cycle at 48 kHz. Peak magnitudes 0.05106, 0.05578, 0.05705 and 0.05817. Inspected the live assignment display. This test used offline callback buffers, with no physical speaker check.
+
+## 0.1.8 • Noise modulation
+Removing all pitch events from this build. Four independent audio-rate noise sources modulate sustained voices. Retain the 8 s preset rotation and 32 s refresh, with per-source depth, update rate, smoothing and stepped or interpolated motion.
+Packaged self-test passed 32 seconds at 48 kHz offline including hold, interpolation, smoothing, zero depth, independent seeds, pass boundaries and refresh. Preview exposed a misencoded plus-minus symbol. Simplified the heading.
+Final ad hoc signed app passed the offline checks again. Peaks 0.07603, 0.04490, 0.04582 and 0.04208. No speaker check. No audio recordings or event assets included.
+
+## Unreleased • More Shlisp operators
+Added 27 signed Wanilla operators from pblasser/shbobo 0bb75845bf951015bbfbabb5dbc4ae91d8e1cba4: noise, grains, strings, water, sequencing, sampling, dynamics and bitwise shaping. Added Nest menus, live grain and feedback sliders, step editing for togo and ladder, and the Undertow demo.
+Release tests passed 6/6. ASan/UBSan matrix passed. Desktop and Quartet self-tests passed. The five existing demos render byte-identical to 0.1.8 over 10 seconds at 48 kHz. Undertow matches across 64, 256 and 1000 frame chunks. No speaker check, ten-minute benchmark or physical Shnth comparison.
+
+## Unreleased • Subtractive and FM
+Ported 20 more SHLsp_extended a0f0c62 operators and made them the main synthesis set, with subtractive and FM starting voices and the Night Tide and Glass Keys demos. shenv retriggers from clocks, and Shlisp byte inputs accept envelope and sequence values.
+compare_fish.py matched the unmodified source engine with zero difference on 30 patches of 96,000 frames. No speaker check or ten-minute benchmark.
+
+## Unreleased • Spring Tide
+Added a 64-bar arranged demo: twelve instruments on a 64 × 70 grid, cued by twelve timeline fish. Rendered 136 seconds at 48 kHz offline, through the loop point, with no faults or clipping, about 24% of one core. Measured notes were within 10 cents and drum onsets within 4 samples of the grid. No speaker check.
+
+## Unreleased • Moving between views
+Added a strip with Canvas, Nest, Trace and Grid setup tabs, Back and Forward, a part list and Fit. Nest, Trace and Grid moved there from the tool rail. Nest now opens the part under the cursor even when the shape is not the anchored one. Unapplied sound edits survive a change of part or view. The desktop self-test covers these paths at full and minimum window size.
+
+## Unreleased • Editing notes
+Added a Note tool for grids laid out as rows of bars. Dragging or arrow keys change pitch, length and position, and the start marker, release action and anchor follow. The rules live in `include/shoal/notes.hpp` with unit tests, including random edits read back from the saved form. The desktop self-test drags with mouse events and edits during playback. Shapes in a note row now open their own part even when two parts share a colour.
+
+## Unreleased • Resizable panels
+The side panel, Bodies and Expression panes now have draggable dividers, title bars and frames. Sizes persist in preferences and clamp to the window. Trace and Grid setup no longer show the paint swatches. The Tidal Glass Noise window resizes from 940 x 640 up to 2600 x 1700. The desktop self-test drags each divider and checks the layout at three window sizes.
+
+## Unreleased • Fish in any direction
+A fish can now hold any heading from 1 to 512 cells across and down. `dir` accepts eight compass names or `[across, down]`, and the `heading` action steers during playback. The Fish tool aims by dragging. Added the Crosswinds demo. Unit tests cover 224 angles, wrapping, walls, mirrors and file round trips. Sound over 10 seconds and traces over 2 seconds match the previous engine exactly for all 13 earlier examples and fixtures. Files that use the new headings do not open in older builds. The JSON schema was updated by hand and not checked, because `jsonschema` is not installed here.
