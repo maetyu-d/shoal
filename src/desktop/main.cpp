@@ -70,7 +70,7 @@ struct Divider : ui::Component, ui::SettableTooltipClient {
     void focusGained(FocusChangeType) override { repaint(); }
     void focusLost(FocusChangeType) override { repaint(); }
 };
-struct Editor : ui::Component, ui::Timer, ui::KeyListener {
+struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
     Timeline timeline;
     Style style;
     Audio audio;
@@ -82,9 +82,15 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     unique_ptr<ui::FileChooser> chooser;
     map<string, unique_ptr<ui::TextButton>> buttons;
     vector<string> top = {"File", "Play", "Stop", "Step",  "Event",
-                          "Undo", "Redo", "Mute", "PANIC", "Panel", "More"};
-    // The few buttons most work needs. The rest are one click away, under More or inside a tool's group.
-    const vector<string> shownTop = {"File", "Play", "Stop", "Undo", "Redo", "Mute", "More"};
+                          "Undo", "Redo", "Mute", "PANIC", "Panel"};
+    // The few buttons most work needs. Everything is in the menu bar, or in the Menu button where there is none.
+#if JUCE_MAC
+    static constexpr bool menuBar = true;
+#else
+    static constexpr bool menuBar = false;
+#endif
+    const vector<string> shownTop = menuBar ? vector<string>{"Undo", "Redo", "Play", "Stop", "Mute", "Panel"}
+                                            : vector<string>{"File", "Undo", "Redo", "Play", "Stop", "Mute", "Panel"};
     struct Group {
         string head, closed; // The first tool stands for the group, under a plainer name while it is closed.
         vector<string> rest;
@@ -94,17 +100,6 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                                   {"Pen", "Paint", {"Rect", "Fill", "Erase", "Pick"}},
                                   {"Glyph", "Place", {"Act", "Fish"}},
                                   {"Select", "", {"Move", "Copy", "Turn", "Flip"}}};
-    void moreMenu() {
-        ui::PopupMenu m;
-        m.addItem(1, "Step once");
-        m.addItem(2, "Run to the next event");
-        m.addItem(3, "Silence everything and reset");
-        m.addItem(4, panel ? "Hide the side panel" : "Show the side panel");
-        m.showMenuAsync(ui::PopupMenu::Options().withTargetComponent(buttons["More"].get()), [this](int k) {
-            if (k)
-                safe([&] { command(array{"", "Step", "Event", "PANIC", "Panel"}[size_t(k)]); });
-        });
-    }
     vector<string> tools = {"Note", "Pen",  "Rect", "Fill",  "Erase",  "Pick", "Glyph", "Act",
                             "Fish", "Look", "Select", "Move",  "Copy", "Turn",  "Flip"};
     vector<string> views = {"Canvas", "Nest", "Trace", "Grid"};
@@ -239,6 +234,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         addAndMakeVisible(choice);
         choice.setColour(ui::ComboBox::backgroundColourId, ink);
         choice.onChange = [this] { safe([&] { pick(); }); };
+        buttons["File"]->setButtonText("Menu");
+        setupMenus();
         setupNest();
         setupViews();
         setupPanes();
@@ -3919,7 +3916,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             auto shown = [&](const char *name) { return buttons[name]->isVisible(); };
             check(shown("Look") && shown("Note") && shown("Pen") && shown("Glyph") && shown("Select") && !shown("Rect") && !shown("Act") && !shown("Move"), "Tools closed");
             check(buttons["Pen"]->getButtonText() == "Paint" && buttons["Glyph"]->getButtonText() == "Place", "Plain names");
-            check(shown("Play") && shown("More") && !shown("Step") && !shown("PANIC") && !shown("Panel"), "Top bar");
+            check(shown("Play") && shown("Panel") && !shown("Step") && !shown("PANIC"), "Top bar");
             command("Pen");
             check(mode == "Pen" && shown("Rect") && shown("Erase") && !shown("Act") && buttons["Pen"]->getButtonText() == "Pen", "Paint opens");
             command("Fill");
@@ -3943,9 +3940,9 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             songDemo();
             for (auto name : shownTop)
                 check((buttons[name]->getWidth() + gap) % pitch == 0 && buttons[name]->getWidth() == 2 * pitch - gap, "Top buttons are two columns");
-            for (auto name : {"File", "Undo", "Redo", "Play", "Stop", "Mute", "Canvas", "Nest", "Trace", "Grid", "Look"})
+            for (auto name : {"Undo", "Redo", "Play", "Stop", "Mute", "Canvas", "Nest", "Trace", "Grid", "Look"})
                 check((buttons[name]->getX() - gap) % pitch == 0, "Left columns");
-            check(buttons["More"]->getRight() == side.getRight() && nextPart.getRight() == side.getRight() && priorPart.getX() == side.getX() && (side.getWidth() + gap) % pitch == 0,
+            check(buttons["Panel"]->getRight() == side.getRight() && nextPart.getRight() == side.getRight() && priorPart.getX() == side.getX() && (side.getWidth() + gap) % pitch == 0,
                   "Right columns meet the panel");
             check(abs((buttons["Play"]->getX() + buttons["Mute"]->getRight()) / 2 - getWidth() / 2) <= pitch / 2, "The transport is in the middle");
             auto whole = box(0).getUnion(box(p.w * p.h - 1));
@@ -4056,6 +4053,124 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 }
             cout << "grid lines seen " << seen << " of " << all << endl;
             check(seen > all * 85 / 100, "Grid lines show over coloured squares");
+        }
+        // Every step opens, plays, and adds to the one before.
+        for (int n = 0; n < int(lessons().size()); n++) {
+            learn(n);
+            string name = lessons()[n].name;
+            check(mode == "Look" && p.ins.size() == size_t(vector{1, 1, 1, 1, 1, 2, 5, 7}[n]), name + " opens");
+            check(ui::GlyphArrangement::getStringWidthInt(ui::FontOptions(13.f), S::fromUTF8(notice.c_str())) < getWidth() / 2 - 16, name + ": its tip fits");
+            Engine e(p);
+            vector<Stereo> b(48000 * 12);
+            e.render(b);
+            float peak = 0;
+            for (auto &x : b)
+                peak = max({peak, abs(x.l), abs(x.r)});
+            check(!e.failed && !e.clipped && peak > .02f && peak < .5f, name + " plays");
+            snap(("Learn" + to_string(n + 1) + ".png").c_str());
+        }
+        // The menu bar: every item has its own number, every shortcut its own item, and every example opens.
+        {
+            songDemo();
+            command("Select");
+            first = p.at(1, 1), last = p.at(3, 3);
+            set<int> ids;
+            vector<int> pieces;
+            function<void(const ui::PopupMenu &, const string &)> walk = [&](const ui::PopupMenu &m, const string &where) {
+                ui::PopupMenu::MenuItemIterator it(m);
+                while (it.next()) {
+                    auto &i = it.getItem();
+                    if (i.isSeparator)
+                        continue;
+                    check(i.text.isNotEmpty(), "Menu text in " + where);
+                    if (i.subMenu) {
+                        walk(*i.subMenu, where);
+                        continue;
+                    }
+                    check(ids.insert(i.itemID).second, "One place for " + i.text.toStdString());
+                    if (where == "Examples")
+                        pieces.push_back(i.itemID);
+                }
+            };
+            walk(appleMenu(), "Shoal");
+            int k = 0;
+            for (auto &name : getMenuBarNames()) {
+                auto m = getMenuForIndex(k++, name);
+                check(m.getNumItems() > 0, name.toStdString() + " menu");
+                walk(m, name.toStdString());
+            }
+            set<pair<int, int>> used;
+            for (auto &key : menuKeys()) {
+                check(ids.count(key.id) && used.insert({key.key, key.mods}).second, "A shortcut for each");
+                check(menuKey(K(key.key, ui::ModifierKeys(key.mods), 0)) == key.id, "Shortcut reaches its item");
+                check(!menuCommands.getKeyMappings()->getKeyPressesAssignedToCommand(key.id).isEmpty(), "Shortcut shows in the menu");
+            }
+            check(pieces.size() == 25, "Examples in the menu");
+            for (int id : pieces) {
+                openDoc(blank());
+                auto empty = doc;
+                run(id);
+                check(doc != empty && doc == saved, "Example " + to_string(id));
+            }
+            songDemo();
+            auto press = [&](int key, int mods) { return keyPressed(K(key, ui::ModifierKeys(mods), 0), this); };
+            check(press('2', cmd) && mode == "Nest" && press('1', cmd) && view(mode) == "Canvas", "View shortcuts");
+            Id was = currentPart();
+            check(press('}', cmd | shift) && currentPart() != was && press('{', cmd | shift) && currentPart() == was, "Part shortcuts");
+            bool side = panel;
+            check(press('S', cmd | alt) && panel != side && press('S', cmd | alt) && panel == side, "Panel shortcut");
+            int size = sz;
+            check(press('=', cmd) && sz > size && press('-', cmd) && sz == size, "Zoom shortcuts");
+            for (auto &t : toolMenu())
+                if (t.name) {
+                    run(kTool + int(&t - toolMenu().data()));
+                    check(mode == t.name, "Tool from the menu");
+                }
+            // Copy, clear and paste squares.
+            openDoc(blank());
+            grabKeyboardFocus();
+            auto grid = p;
+            grid.c[p.at(2, 2)].p = 5, grid.c[p.at(3, 2)].p = 6;
+            J j = doc;
+            putCells(j, grid);
+            change(j);
+            auto painted = doc;
+            first = p.at(2, 2), last = p.at(3, 3);
+            copyArea();
+            cell = p.at(6, 5);
+            pasteArea();
+            check(p.c[p.at(6, 5)].p == 5 && p.c[p.at(7, 5)].p == 6 && p.c[p.at(2, 2)].p == 5, "Copy and paste squares");
+            bool refused = false;
+            try {
+                pasteArea();
+            } catch (exception &) {
+                refused = true;
+            }
+            check(refused, "Paste never covers anything");
+            clearArea();
+            check(doc == painted, "Delete squares");
+            command("Undo"), command("Undo");
+            check(doc == painted, "Undo a paste");
+            Settings window(*this);
+            check(window.size.getSelectedId() >= 17 && window.reserve.getSelectedId() >= 20, "Settings show what is set");
+            if (ui::JUCEApplication::getCommandLineParameters().contains("--snapshot")) {
+                ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile("Settings.png"));
+                out.setPosition(0), out.truncate();
+                check(ui::PNGImageFormat().writeImageToStream(window.createComponentSnapshot(window.getLocalBounds()), out));
+            }
+        }
+        // The File menu's numbers reach what they name, and not the recent files.
+        openDoc(blank()); // Nothing unsaved, so nothing to ask.
+        fileChoice(951);
+        check(notice.starts_with("2 of 8") && p.ins.size() == 1, "Learn from the menu");
+        {
+            openDoc(blank());
+            first = p.at(1, 1), last = p.at(10, 8);
+            size_t before = p.ins.size();
+            command("Select");
+            first = p.at(1, 1), last = p.at(10, 8);
+            fileChoice(600);
+            check(p.ins.size() == before + 1, "New part from the menu: " + notice);
         }
         // The acid piece opens, shows its parts and plays.
         {
@@ -5100,6 +5215,37 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         refresh();
         notice = "Acid Breaks    /    Two acid lines with chopped breaks inside them. In a break, a note's height chooses the drum.";
     }
+    // Eight pieces, each adding one idea to the one before. The last is a whole song.
+    struct Lesson {
+        const char *name, *resource, *tip;
+    };
+    static const vector<Lesson> &lessons() {
+        static const vector<Lesson> all{
+            {"One note", "Learn1OneNote_shoal", "The arrow is a fish. It swims round and plays the coloured squares. Press Space."},
+            {"A melody", "Learn2Melody_shoal", "A note's height is its pitch. Choose Note and drag one up or down."},
+            {"A lane", "Learn3Lane_shoal", "The filter changes round the loop. Drag across the squares in Look to redraw it."},
+            {"Inside the loop", "Learn4Inside_shoal", "Squares inside a loop are its sound. The loose fish starts it and sets level and echo by where it swims."},
+            {"A beat", "Learn5Beat_shoal", "Here a note's height chooses the drum. Choose Note and move some."},
+            {"Loops in loops", "Learn6Nested_shoal", "The beat sits inside the bass. A fish inside both plays both."},
+            {"Fish that arrange", "Learn7Wander_shoal", "Two loose fish decide which of five parts play. When they meet, the crash plays."},
+            {"A full song: Harbour Lights", "Learn8HarbourLights_shoal", "Seven parts, three loose fish. The beat comes in after about 40 seconds."}};
+        return all;
+    }
+    void learn(int n) {
+        auto &lesson = lessons().at(n);
+        int size = 0;
+        auto data = BinaryData::getNamedResource(lesson.resource, size);
+        check(data, "E_IO example");
+        openDoc(J::parse(data, data + size));
+        trails = true;
+        auto loose = ranges::find_if(p.starts, [](auto &f) { return f.second.drift; });
+        selected = loose == p.starts.end() ? p.starts.begin()->first : loose->first;
+        cell = p.ins.begin()->second.anchor;
+        command("Look");
+        fit();
+        refresh();
+        notice = to_string(n + 1) + " of " + to_string(lessons().size()) + "   " + lesson.name + "    /    " + lesson.tip;
+    }
     void rowsDemo() {
         openDoc(J::parse(BinaryData::SpringTideRows_shoal));
         trails = true;
@@ -5172,64 +5318,439 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         selected = 2;
         notice = "Crosscurrent   /   Play to start. Signal goes left, silence goes right.";
     }
+    // The menu bar. Every command has one number, one place and at most one shortcut, and the menus and the
+    // keyboard both go through run(). On a Mac it is the bar at the top of the screen, elsewhere the Menu button.
+    enum Command {
+        kClose = 1001,
+        kUndo = 1010, kRedo, kCut, kCopy, kPaste, kDelete, kAll, kDuplicate, kMove, kTurn, kFlip,
+        kView = 1030, // and the three after it
+        kBack = 1034, kForward, kZoomIn, kZoomOut, kPanel, kFull, kForget,
+        kPlay = 1050, kStop, kMute, kStep, kEvent, kPanic,
+        kPrior = 1060, kNext,
+        kMinimise = 1070,
+        kGuide = 1080, kLessons, kSite,
+        kAbout = 1090, kSettings,
+        kTool = 1100 // and one for each of toolMenu
+    };
+    static constexpr int cmd = ui::ModifierKeys::commandModifier, shift = ui::ModifierKeys::shiftModifier,
+                         alt = ui::ModifierKeys::altModifier, ctrl = ui::ModifierKeys::ctrlModifier;
+    struct Shortcut {
+        int id, key, mods;
+    };
+    static const vector<Shortcut> &menuKeys() {
+        static const vector<Shortcut> all{
+            {1, 'N', cmd}, {2, 'O', cmd}, {kClose, 'W', cmd}, {3, 'S', cmd}, {4, 'S', cmd | shift}, {44, 'E', cmd},
+            {kUndo, 'Z', cmd}, {kRedo, 'Z', cmd | shift}, {kCut, 'X', cmd}, {kCopy, 'C', cmd}, {kPaste, 'V', cmd},
+            {kAll, 'A', cmd}, {kDuplicate, 'D', cmd},
+            {kView, '1', cmd}, {kView + 1, '2', cmd}, {kView + 2, '3', cmd}, {kView + 3, '4', cmd},
+            {kBack, '[', cmd}, {kForward, ']', cmd}, {kZoomIn, '+', cmd}, {kZoomOut, '-', cmd}, {11, '0', cmd},
+            {kPanel, 'S', cmd | alt},
+#if JUCE_MAC
+            {kFull, 'F', cmd | ctrl}, {kMinimise, 'M', cmd},
+#endif
+            {kStop, '.', cmd}, {kPrior, '[', cmd | shift}, {kNext, ']', cmd | shift}, {13, 'K', cmd}, {kSettings, ',', cmd}};
+        return all;
+    }
+    struct ToolItem {
+        const char *name, *title; // A null name starts a new group.
+    };
+    static const vector<ToolItem> &toolMenu() {
+        static const vector<ToolItem> all{{"Look", "Look"}, {"Note", "Edit Notes"}, {nullptr, nullptr}, {"Pen", "Paint"},
+                                          {"Rect", "Paint Rectangle"}, {"Fill", "Fill"}, {"Erase", "Erase"}, {"Pick", "Pick Up Colour"},
+                                          {nullptr, nullptr}, {"Glyph", "Place Glyph"}, {"Act", "Place Action"}, {"Fish", "Place Fish"},
+                                          {nullptr, nullptr}, {"Select", "Select"}};
+        return all;
+    }
+    ui::ApplicationCommandManager menuCommands; // Holds the shortcuts so the menus can show them.
+    void setupMenus() {
+        for (auto &k : menuKeys()) {
+            ui::ApplicationCommandInfo info(k.id);
+            info.setInfo("Shoal", "", "Shoal", 0);
+            info.defaultKeypresses.add(K(k.key, ui::ModifierKeys(k.mods), 0));
+            menuCommands.registerCommand(info);
+        }
+    }
+    // The command a key press means, or 0.
+    static int menuKey(const K &k) {
+        int key = k.getKeyCode(), mods = k.getModifiers().getRawFlags() & (cmd | shift | alt | ctrl);
+        if (key >= 'a' && key <= 'z')
+            key -= 32;
+        if (key == '{' || key == '}')
+            key = key == '{' ? '[' : ']', mods |= shift;
+        if (key == '=' || key == '+')
+            key = '+', mods &= ~shift;
+        for (auto &s : menuKeys())
+            if (s.key == key && s.mods == mods)
+                return s.id;
+        return 0;
+    }
+    static ui::TextEditor *typingIn() {
+        return dynamic_cast<ui::TextEditor *>(ui::Component::getCurrentlyFocusedComponent());
+    }
+    bool chosenArea() const { return first >= 0 && last >= 0 && first < int(p.c.size()) && last < int(p.c.size()); }
+    void item(ui::PopupMenu &m, int id, const string &name, bool enabled = true, bool ticked = false) {
+        ui::PopupMenu::Item i(S::fromUTF8(name.c_str()));
+        i.itemID = id;
+        i.isEnabled = enabled;
+        i.isTicked = ticked;
+        i.commandManager = &menuCommands;
+        m.addItem(i);
+    }
+    ui::PopupMenu appleMenu() {
+        ui::PopupMenu m;
+        item(m, kAbout, "About Shoal");
+        m.addSeparator();
+        item(m, kSettings, "Settings…");
+        return m;
+    }
+    ui::StringArray getMenuBarNames() override { return {"File", "Edit", "View", "Tools", "Part", "Play", "Examples", "Window", "Help"}; }
+    ui::PopupMenu getMenuForIndex(int, const S &name) override {
+        ui::PopupMenu m;
+        bool parted = !p.ins.empty();
+        if (name == "File") {
+            item(m, 1, "New");
+            item(m, 2, "Open…");
+            ui::PopupMenu old;
+            for (int n = 0; n < int(recent.size()); n++)
+                item(old, 100 + n, ui::File(S::fromUTF8(recent[n].c_str())).getFileName().toStdString());
+            old.addSeparator();
+            item(old, kForget, "Clear Menu", !recent.empty());
+            m.addSubMenu("Open Recent", old);
+            m.addSeparator();
+            item(m, kClose, "Close");
+            item(m, 3, "Save", doc != saved || file.empty());
+            item(m, 4, "Save As…");
+            m.addSeparator();
+            item(m, 44, "Export Audio…");
+            item(m, 12, "Export Recorded Run…");
+        } else if (name == "Edit") {
+            auto *box = typingIn();
+            bool area = chosenArea(), marked = box && box->getHighlightedRegion().getLength() > 0;
+            item(m, kUndo, "Undo", box || !undo.empty());
+            item(m, kRedo, "Redo", box || !redo.empty());
+            m.addSeparator();
+            item(m, kCut, "Cut", box ? marked : area);
+            item(m, kCopy, "Copy", box ? marked : area);
+            item(m, kPaste, "Paste", box || clip.w);
+            item(m, kDelete, "Delete", box ? marked : area);
+            item(m, kAll, "Select All");
+            m.addSeparator();
+            item(m, kDuplicate, "Duplicate Selection to Cursor", area);
+            item(m, kMove, "Move Selection to Cursor", area);
+            item(m, kTurn, "Rotate Selection", area);
+            item(m, kFlip, "Flip Selection", area);
+            m.addSeparator();
+            item(m, 13, "Command Palette…");
+            item(m, 14, "Assign Shortcut…");
+        } else if (name == "View") {
+            const char *titles[] = {"Canvas", "Nest", "Trace", "Grid Setup"};
+            for (int k = 0; k < int(views.size()); k++)
+                item(m, kView + k, titles[k], true, view(mode) == views[k]);
+            m.addSeparator();
+            item(m, kBack, "Back", backButton.isEnabled());
+            item(m, kForward, "Forward", forwardButton.isEnabled());
+            m.addSeparator();
+            item(m, kZoomIn, "Zoom In");
+            item(m, kZoomOut, "Zoom Out");
+            item(m, 11, "Zoom to Fit");
+            m.addSeparator();
+            item(m, 15, "Fish Trails", true, trails);
+            item(m, 10, "Monochrome", true, mono);
+            m.addSeparator();
+            item(m, kPanel, panel ? "Hide Side Panel" : "Show Side Panel");
+            item(m, 34, "Reset Panel Sizes");
+            item(m, kFull, "Full Screen");
+        } else if (name == "Tools") {
+            int k = 0;
+            for (auto &t : toolMenu()) {
+                if (t.name)
+                    item(m, kTool + k, t.title, true, mode == t.name);
+                else
+                    m.addSeparator();
+                k++;
+            }
+        } else if (name == "Part") {
+            ui::PopupMenu fresh;
+            if (chosenArea()) {
+                item(fresh, 600, "Plucked String");
+                int n = 0;
+                for (auto &[id, z] : p.ins)
+                    item(fresh, 601 + n++, "Like " + z.name);
+            } else
+                item(fresh, 0, "Drag a rectangle with Select first", false);
+            m.addSubMenu("New Part", fresh);
+            m.addSeparator();
+            item(m, kPrior, "Previous Part", parted);
+            item(m, kNext, "Next Part", parted);
+            m.addSeparator();
+            item(m, 36, "Show Sounds on the Grid", parted);
+            item(m, 37, "Hide Sounds on the Grid", !shown.empty());
+            m.addSeparator();
+            item(m, 39, "Pack Each Part into One Row", parted);
+            item(m, 40, "Bend Rows into Loops", parted);
+        } else if (name == "Play") {
+            bool made;
+            {
+                lock_guard guard(t.lock);
+                made = bool(t.engine);
+            }
+            item(m, kPlay, t.running ? "Pause" : "Play");
+            item(m, kStop, "Stop", made);
+            item(m, kMute, "Mute", true, t.ring.mute);
+            m.addSeparator();
+            item(m, kStep, "Step Once", !t.running);
+            item(m, kEvent, "Run to Next Event", !t.running);
+            item(m, 23, "Retry Selected Fish", made);
+            m.addSeparator();
+            item(m, 43, "Keep What the Fish Changed", !wakeLeft.empty() || !liveValues.empty());
+            item(m, 9, "Keep the Grid as It Is Now", made);
+            m.addSeparator();
+            item(m, kPanic, "Silence Everything");
+        } else if (name == "Examples") {
+            ui::PopupMenu learning, sounds, first, language;
+            for (int n = 0; n < int(lessons().size()); n++)
+                item(learning, 950 + n, to_string(n + 1) + "  " + lessons()[n].name);
+            m.addSubMenu("Learn, Step by Step", learning);
+            m.addSeparator();
+            item(m, 33, "Spring Tide");
+            item(m, 46, "Acid Breaks");
+            item(m, 35, "Crosswinds");
+            m.addSeparator();
+            item(sounds, 32, "Night Tide (Subtractive)");
+            item(sounds, 31, "Glass Keys (FM)");
+            item(sounds, 30, "Undertow");
+            item(sounds, 29, "Tidal Glass");
+            m.addSubMenu("Sounds", sounds);
+            item(first, 41, "Spring Tide, in Rows");
+            item(first, 38, "Spring Tide, Spread Out");
+            first.addSeparator();
+            item(first, 25, "Crosscurrent");
+            item(first, 26, "Crosscurrent Synth");
+            item(first, 27, "Crosscurrent Wanilla");
+            item(first, 28, "Crosscurrent Extended");
+            m.addSubMenu("Earlier Pieces", first);
+            item(language, 5, "Geometry");
+            item(language, 6, "Snapshot");
+            item(language, 7, "Feedback");
+            item(language, 8, "Orientation");
+            m.addSubMenu("Grid Language", language);
+        } else if (name == "Window") {
+            item(m, kMinimise, "Minimise");
+        } else if (name == "Help") {
+            item(m, kGuide, "Shoal Guide");
+            item(m, kLessons, "About the Examples");
+            item(m, kSite, "Shoal on GitHub");
+#if !JUCE_MAC
+            m.addSeparator();
+            item(m, kSettings, "Settings…");
+            item(m, kAbout, "About Shoal");
+#endif
+        }
+        return m;
+    }
+    void menuItemSelected(int id, int) override {
+        if (id)
+            safe([&] { run(id); });
+        repaint();
+    }
+    // Everything in one pop-up, for systems without a menu bar at the top of the screen.
     void menu() {
         ui::PopupMenu m;
-        int i = 0;
-        for (auto s :
-             {"New", "Open...", "Save", "Save As...", "A   Geometry", "B   Snapshot", "C   Feedback",
-              "D   Orientation", "Capture current grid", "Indexed monochrome", "Fit grid",
-              "Export recorded run...", "Command palette   Cmd/Ctrl K", "Assign shortcut...", "Trails",
-              "Reduced motion", "UI scale   100%", "UI scale   115%", "UI scale   130%"})
-            m.addItem(++i, s);
-        m.addItem(34, "Reset panel sizes");
-        m.addItem(36, "Put sounds on the grid", !p.ins.empty());
-        m.addItem(37, "Take sounds off the grid", !shown.empty());
-        m.addItem(35, "Demo   Crosswinds (any direction)");
-        m.addItem(39, "Pack each part into one row", !p.ins.empty());
-        m.addItem(40, "Bend rows into loops", !p.ins.empty());
-        {
-            ui::PopupMenu fresh;
-            fresh.addItem(600, "Plucked string");
-            int n = 0;
-            for (auto &[id, z] : p.ins)
-                fresh.addItem(601 + n++, S::fromUTF8(("Like " + z.name).c_str()));
-            bool chosen = first >= 0 && last >= 0;
-            m.addSubMenu(chosen ? "New part in the selected rectangle" : "New part (drag a rectangle with Select first)", fresh, chosen);
+        int k = 0;
+        for (auto &name : getMenuBarNames())
+            m.addSubMenu(name, getMenuForIndex(k++, name));
+        m.showMenuAsync(ui::PopupMenu::Options().withTargetComponent(buttons["File"].get()), [this](int id) { menuItemSelected(id, 0); });
+    }
+    struct Clip {
+        int w = 0, h = 0;
+        vector<Cell> c;
+    } clip;
+    R area() const {
+        int x = min(first % p.w, last % p.w), y = min(first / p.w, last / p.w);
+        return {x, y, abs(first % p.w - last % p.w) + 1, abs(first / p.w - last / p.w) + 1};
+    }
+    void copyArea() {
+        check(chosenArea(), "Drag a rectangle with Select first");
+        auto r = area();
+        clip = {r.getWidth(), r.getHeight(), {}};
+        for (int y = r.getY(); y < r.getBottom(); y++)
+            for (int x = r.getX(); x < r.getRight(); x++)
+                clip.c.push_back(p.c[y * p.w + x]);
+        notice = "Copied " + to_string(clip.w) + " x " + to_string(clip.h) + " squares";
+    }
+    void clearArea() {
+        check(chosenArea(), "Drag a rectangle with Select first");
+        auto r = area();
+        auto grid = p;
+        for (int y = r.getY(); y < r.getBottom(); y++)
+            for (int x = r.getX(); x < r.getRight(); x++)
+                grid.c[y * p.w + x] = {};
+        J j = doc;
+        putCells(j, grid);
+        change(j);
+        notice = "Cleared " + to_string(r.getWidth()) + " x " + to_string(r.getHeight()) + " squares    /    Undo restores them";
+    }
+    void pasteArea() {
+        check(clip.w, "Nothing copied yet");
+        int x = cell % p.w, y = cell / p.w;
+        check(x + clip.w <= p.w && y + clip.h <= p.h, "The copied squares do not fit here");
+        auto grid = p;
+        for (int k = 0; k < int(clip.c.size()); k++) {
+            auto &to = grid.c[(y + k / clip.w) * p.w + x + k % clip.w];
+            check(to == Cell{} || clip.c[k] == Cell{}, "There is something here already");
+            if (!(clip.c[k] == Cell{}))
+                to = clip.c[k];
         }
-        m.addItem(43, "Keep what the fish changed", !wakeLeft.empty() || !liveValues.empty());
-        m.addItem(44, "Export audio...");
-        m.addItem(33, "Demo   Spring Tide");
-        m.addItem(46, "Demo   Acid Breaks");
-        m.addItem(41, "Demo   Spring Tide, in rows");
-        m.addItem(38, "Demo   Spring Tide, spread out");
-        m.addItem(32, "Demo   Night Tide (subtractive)");
-        m.addItem(31, "Demo   Glass Keys (FM)");
-        m.addItem(30, "Demo   Undertow");
-        m.addItem(29, "Demo   Tidal Glass");
-        m.addItem(28, "Demo   Crosscurrent Extended");
-        m.addItem(27, "Demo   Crosscurrent Wanilla");
-        m.addItem(26, "Demo   Crosscurrent Synth");
-        m.addItem(25, "Demo   Crosscurrent");
-        m.addItem(23, "Retry selected suspended fish");
-        ui::PopupMenu buffering;
-        {
-            lock_guard guard(t.lock);
-            buffering.addItem(20, "Two blocks", !t.engine, t.reserve == 0);
-            buffering.addItem(21, "32 ms", !t.engine, t.reserve == 32);
-            buffering.addItem(22, "128 ms", !t.engine, t.reserve == 128);
-            buffering.addItem(24, "500 ms (high latency)", !t.engine, t.reserve == 500);
+        J j = doc;
+        putCells(j, grid);
+        change(j);
+        first = cell, last = cell + (clip.h - 1) * p.w + clip.w - 1;
+        notice = "Pasted";
+    }
+    void run(int id) {
+        if (auto *box = typingIn(); box && id >= kUndo && id <= kAll) {
+            if (id == kUndo)
+                box->undo();
+            else if (id == kRedo)
+                box->redo();
+            else if (id == kAll)
+                box->selectAll();
+            else if (id == kPaste)
+                box->paste();
+            else {
+                if (id != kDelete)
+                    box->copy();
+                if (id != kCopy)
+                    box->insertTextAtCaret({});
+            }
+            return;
         }
-        m.addSubMenu("Playback reserve (stop to change)", buffering);
-        ui::PopupMenu recentMenu;
-        for (int n = 0; n < int(recent.size()); n++)
-            recentMenu.addItem(100 + n, recent[n]);
-        if (!recent.empty())
-            m.addSubMenu("Open recent", recentMenu);
-        m.showMenuAsync(
-            ui::PopupMenu::Options().withTargetComponent(buttons["File"].get()), [this](int k) {
+        if (id < 1000) {
+            fileChoice(id);
+            return;
+        }
+        if (id >= kTool) {
+            command(toolMenu().at(id - kTool).name);
+            return;
+        }
+        if (id >= kView && id < kView + 4) {
+            command(views[id - kView]);
+            return;
+        }
+        auto web = [](const char *path) { ui::URL(S("https://github.com/maetyu-d/shoal") + path).launchInDefaultBrowser(); };
+        auto *window = dynamic_cast<ui::ResizableWindow *>(getTopLevelComponent());
+        switch (id) {
+        case kClose: close(); break;
+        case kUndo: command("Undo"); break;
+        case kRedo: command("Redo"); break;
+        case kCut: copyArea(), clearArea(); break;
+        case kCopy: copyArea(); break;
+        case kPaste: pasteArea(); break;
+        case kDelete: clearArea(); break;
+        case kAll:
+            command("Select");
+            first = 0, last = int(p.c.size()) - 1;
+            break;
+        case kDuplicate: command("Copy"); break;
+        case kMove: command("Move"); break;
+        case kTurn: command("Turn"); break;
+        case kFlip: command("Flip"); break;
+        case kBack: travel(true); break;
+        case kForward: travel(false); break;
+        case kZoomIn: zoom(2); break;
+        case kZoomOut: zoom(-2); break;
+        case kPanel: command("Panel"); break;
+        case kFull:
+            if (window)
+                window->setFullScreen(!window->isFullScreen());
+            break;
+        case kForget: recent.clear(); break;
+        case kPlay: command("Play"); break;
+        case kStop: command("Stop"); break;
+        case kMute: command("Mute"); break;
+        case kStep: command("Step"); break;
+        case kEvent: command("Event"); break;
+        case kPanic: command("PANIC"); break;
+        case kPrior: stepPart(-1); break;
+        case kNext: stepPart(1); break;
+        case kMinimise:
+            if (window)
+                window->setMinimised(true);
+            break;
+        case kGuide: web("/blob/main/docs/Keyboard.md"); break;
+        case kLessons: web("/blob/main/examples/README.md"); break;
+        case kSite: web(""); break;
+        case kAbout:
+            ui::AlertWindow::showMessageBoxAsync(ui::MessageBoxIconType::NoIcon, "Shoal " + S(SHOAL_VERSION),
+                                                 "A synthesizer and sequencer played on a painted grid.\n\nCopyright (C) 2026 maetyu-d. Free software under the "
+                                                 "GNU AGPL, version 3, with no warranty.\nSource: github.com/maetyu-d/shoal", "OK", this);
+            break;
+        case kSettings: settings(); break;
+        default: check(false, "That menu item does nothing");
+        }
+    }
+    struct Settings : ui::Component {
+        Editor &e;
+        ui::Label sizeName{{}, "Display size"}, reserveName{{}, "Playback reserve"}, hint;
+        ui::ComboBox size, reserve;
+        ui::ToggleButton still{"Reduced motion"}, grey{"Monochrome"};
+        Settings(Editor &e) : e(e) {
+            setLookAndFeel(&e.style);
+            size.addItemList({"100%", "115%", "130%"}, 17);
+            size.setSelectedId(17 + clamp(int(lround((ui::Desktop::getInstance().getGlobalScaleFactor() - 1) / .15f)), 0, 2), ui::dontSendNotification);
+            reserve.addItem("Two blocks (quickest)", 20);
+            reserve.addItem("32 ms", 21);
+            reserve.addItem("128 ms", 22);
+            reserve.addItem("500 ms (safest)", 24);
+            bool made;
+            {
+                lock_guard guard(e.t.lock);
+                made = bool(e.t.engine);
+                reserve.setSelectedId(e.t.reserve == 32 ? 21 : e.t.reserve == 128 ? 22 : e.t.reserve == 500 ? 24 : 20, ui::dontSendNotification);
+            }
+            reserve.setEnabled(!made);
+            hint.setText(made ? "Stop playing to change the reserve." : "Raise the reserve if you hear gaps in the sound.", ui::dontSendNotification);
+            still.setToggleState(e.reduced, ui::dontSendNotification);
+            grey.setToggleState(e.mono, ui::dontSendNotification);
+            for (auto *box : {&size, &reserve})
+                box->onChange = [this, box] { this->e.menuItemSelected(box->getSelectedId(), 0); };
+            still.onClick = [this] { this->e.menuItemSelected(16, 0); };
+            grey.onClick = [this] { this->e.menuItemSelected(10, 0); };
+            for (auto *l : {&sizeName, &reserveName, &hint})
+                l->setColour(ui::Label::textColourId, ink);
+            for (auto *b : {&still, &grey}) {
+                b->setColour(ui::ToggleButton::textColourId, ink);
+                b->setColour(ui::ToggleButton::tickColourId, teal);
+                b->setColour(ui::ToggleButton::tickDisabledColourId, ink);
+            }
+            for (auto *c : vector<ui::Component *>{&sizeName, &size, &reserveName, &reserve, &hint, &still, &grey})
+                addAndMakeVisible(c);
+            setSize(428, 236);
+        }
+        ~Settings() override { setLookAndFeel(nullptr); }
+        void paint(ui::Graphics &g) override { g.fillAll(white); }
+        void resized() override {
+            sizeName.setBounds(20, 20, 160, 32), size.setBounds(196, 20, 212, 32);
+            reserveName.setBounds(20, 64, 160, 32), reserve.setBounds(196, 64, 212, 32);
+            hint.setBounds(20, 100, 388, 28);
+            still.setBounds(20, 144, 388, 32), grey.setBounds(20, 184, 388, 32);
+        }
+    };
+    void settings() {
+        ui::DialogWindow::LaunchOptions o;
+        o.content.setOwned(new Settings(*this));
+        o.dialogTitle = "Settings";
+        o.dialogBackgroundColour = white;
+        o.componentToCentreAround = this;
+        o.escapeKeyTriggersCloseButton = true;
+        o.useNativeTitleBar = true;
+        o.resizable = false;
+        o.launchAsync();
+    }
+    void fileChoice(int k) {
                 if (k)
                     safe([&] {
-                        if (k >= 100) {
+                        if (k >= 100 && k < 600) {
                             auto path = recent.at(k - 100);
                             confirm([this, path] { openDoc(load(path), path); });
                         } else if (k == 13 || k == 14)
@@ -5252,6 +5773,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                             newPart(k == 600 ? -1 : int(next(p.ins.begin(), k - 601)->first));
                         else if (k == 41)
                             confirm([this] { rowsDemo(); });
+                        else if (k >= 950 && k < 950 + int(lessons().size()))
+                            confirm([this, k] { learn(k - 950); });
                         else if (k == 46)
                             confirm([this] { acidDemo(); });
                         else if (k == 39)
@@ -5355,7 +5878,6 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                                 }
                             });
                     });
-            });
     }
     void change(J j, int direction = 0, bool dialEdit = false, bool merge = false) {
         if (j == doc)
@@ -5476,8 +5998,6 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             transform(name);
         else if (name == "File")
             menu();
-        else if (name == "More")
-            moreMenu();
         else if (name == "Play") {
             {
                 lock_guard guard(t.lock);
@@ -5490,7 +6010,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             resetView();
             notice = name == "Stop" ? "Stopped" : "Silenced and reset";
             if (!wakeLeft.empty())
-                notice += "    /    The fish changed " + to_string(wakeLeft.size()) + " squares. File → Keep what the fish changed writes them in.";
+                notice += "    /    The fish changed " + to_string(wakeLeft.size()) + " squares. Play → Keep What the fish changed writes them in.";
         } else if (name == "Mute")
             t.ring.mute = !t.ring.mute;
         else if (name == "Panel") {
@@ -6029,15 +6549,6 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             command("PANIC");
             return true;
         }
-        if (mods.isCommandDown() && ((key >= '1' && key <= '4') || key == '[' || key == ']')) {
-            safe([&] {
-                if (key == '[' || key == ']')
-                    travel(key == '[');
-                else
-                    command(views[key - '1']);
-            });
-            return true;
-        }
         if (entry.hasKeyboardFocus(true) || operand.hasKeyboardFocus(true) ||
             identifier.hasKeyboardFocus(true)) {
             if (key == K::escapeKey) {
@@ -6047,6 +6558,12 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             }
             if (key == K::returnKey && mods.isCommandDown()) {
                 safe([&] { submit(); });
+                return true;
+            }
+            // Commands work while typing too. The box has already had its own, such as Copy.
+            if (int id = mods.isCommandDown() ? menuKey(k) : 0; id && (id < kUndo || id > kFlip)) {
+                safe([&] { run(id); });
+                repaint();
                 return true;
             }
             return false;
@@ -6065,26 +6582,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             return true;
         }
         if (mods.isCommandDown()) {
-            if (key == 'K')
-                palette();
-            else if (key == K::upKey || key == K::downKey)
+            if (key == K::upKey || key == K::downKey)
                 safe([&] { stepPart(key == K::upKey ? -1 : 1); });
-            else if (key == 'Z')
-                command(mods.isShiftDown() ? "Redo" : "Undo");
-            else if (key == 'S')
-                safe([&] {
-                    if (file.empty() || mods.isShiftDown())
-                        files(true);
-                    else {
-                        writeProject(file);
-                        saved = doc;
-                        notice = "Saved";
-                    }
-                });
-            else if (key == 'O')
-                confirm([this] { files(false); });
+            else if (int id = menuKey(k))
+                safe([&] { run(id); });
             else
                 return false;
+            repaint();
             return true;
         }
         if (origin != this && key == K::returnKey)
@@ -6244,15 +6748,15 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             narrow = w < 1050;
             panel = !narrow;
         }
-        // Top row: the file and history on the left, the transport in the middle of the window, More on the right.
+        // Top row: the file and history on the left, the transport in the middle of the window, the side panel on the right.
         for (auto name : top)
             buttons[name]->setVisible(ranges::count(shownTop, name));
         int middle = max(8, (w / 2 - gap + pitch / 2) / pitch - 3), column = 2;
-        for (auto name : {"File", "Undo", "Redo"})
+        for (auto name : menuBar ? vector<string>{"Undo", "Redo"} : vector<string>{"File", "Undo", "Redo"})
             buttons[name]->setBounds(fromLeft(column, 2, 8)), column += 2;
         for (auto name : {"Play", "Stop", "Mute"})
             buttons[name]->setBounds(fromLeft(middle, 2, 8)), middle += 2;
-        buttons["More"]->setBounds(fromRight(0, 2, 8));
+        buttons["Panel"]->setBounds(fromRight(0, 2, 8));
         int rail = pitch + gap;
         layoutPanes(rail, w, h);
         // Second row: the views on the left. On the right the part chooser spans the side panel exactly.
@@ -6306,7 +6810,23 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         apply.setBounds(left, at + (mode == "Glyph" ? 34 : dropdown ? 94 : 60), inner(), 28);
         nestLayout();
     }
+    // The window is named after the document, with the Mac's dot in the close button while there are unsaved changes.
+    string titled;
+    void nameWindow() {
+        string name = file.empty() ? "Untitled" : file.filename().string();
+        bool changed = doc != saved;
+        if (string now = name + (changed ? "*" : ""); now != titled)
+            if (auto *w = dynamic_cast<ui::DocumentWindow *>(getTopLevelComponent())) {
+                titled = now;
+                w->setName(S::fromUTF8((name + (changed && !menuBar ? " *" : "")).c_str()));
+                if (auto *peer = w->getPeer()) {
+                    peer->setHasChangedSinceSaved(changed);
+                    peer->setRepresentedFile(file.empty() ? ui::File() : ui::File(S::fromUTF8(file.string().c_str())));
+                }
+            }
+    }
     void timerCallback() override {
+        nameWindow();
         if (pendingDial >= 0)
             safe([&] { commitDial(pendingDial); });
         soundTick();
@@ -6827,7 +7347,7 @@ struct App : ui::JUCEApplication {
     unique_ptr<QuartetWindow> quartet;
     unique_ptr<Window> window;
     const ui::String getApplicationName() override { return "Shoal"; }
-    const ui::String getApplicationVersion() override { return "0.1.8"; }
+    const ui::String getApplicationVersion() override { return SHOAL_VERSION; }
     bool test = false;
     ui::File prefs() {
         return ui::File::getSpecialLocation(ui::File::userApplicationDataDirectory)
@@ -6943,6 +7463,10 @@ struct App : ui::JUCEApplication {
             });
             return;
         }
+#if JUCE_MAC
+        auto apple = window->editor->appleMenu();
+        ui::MenuBarModel::setMacMainMenu(window->editor, &apple);
+#endif
         if (!test)
             window->editor->safe([this] { restore(); });
         if (!test &&
@@ -6965,6 +7489,8 @@ struct App : ui::JUCEApplication {
             window->editor->crosswindsDemo();
         if (!test && args.contains("--song"))
             window->editor->songDemo();
+        if (int at = args.indexOf("--learn "); !test && at >= 0)
+            window->editor->learn(clamp(args.substring(at + 8).getIntValue(), 1, int(Editor::lessons().size())) - 1);
         if (!test && args.contains("--acid"))
             window->editor->acidDemo();
         if (!test && (args.contains("--subtractive") || args.contains("--fm")))
@@ -6997,6 +7523,9 @@ struct App : ui::JUCEApplication {
         quartet.reset();
         if (!test && window)
             window->editor->safe([this] { persist(); });
+#if JUCE_MAC
+        ui::MenuBarModel::setMacMainMenu(nullptr);
+#endif
         window.reset();
     }
 };

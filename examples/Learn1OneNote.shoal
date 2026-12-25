@@ -1,0 +1,122 @@
+{
+  "actions": [
+    {
+      "args": [],
+      "id": 1,
+      "op": "release"
+    },
+    {
+      "args": [],
+      "id": 2,
+      "op": "trigger"
+    }
+  ],
+  "fish": [
+    {
+      "dir": "E",
+      "id": 1,
+      "instrument": 1,
+      "x": 5,
+      "y": 2
+    }
+  ],
+  "grid": {
+    "cells": [
+      [
+        2,
+        2,
+        0,
+        ">",
+        0
+      ],
+      [
+        6,
+        2,
+        11,
+        "v",
+        2,
+        [
+          1
+        ]
+      ],
+      [
+        6,
+        3,
+        11,
+        " ",
+        0,
+        [
+          1
+        ]
+      ],
+      [
+        6,
+        4,
+        11,
+        " ",
+        0,
+        [
+          1
+        ]
+      ],
+      [
+        6,
+        5,
+        11,
+        " ",
+        0,
+        [
+          1
+        ]
+      ],
+      [
+        2,
+        6,
+        0,
+        "^",
+        0
+      ],
+      [
+        6,
+        6,
+        0,
+        "<",
+        1
+      ]
+    ],
+    "height": 9,
+    "width": 9,
+    "wrapX": false,
+    "wrapY": false
+  },
+  "instruments": [
+    {
+      "anchor": [
+        6,
+        2
+      ],
+      "expr": "(out@1 (mul@2 (mul@3 (wave@4 440) (env@5 (gate@6) 0.01 0.25)) 0.5))",
+      "id": 1,
+      "lanes": [],
+      "name": "Tone",
+      "patch": [
+        5,
+        2,
+        1
+      ]
+    }
+  ],
+  "schema": "shoal",
+  "settings": {
+    "arithmetic": "checked",
+    "bpm": 100,
+    "masterGain": 0.08,
+    "seed": 7,
+    "travel": [
+      1,
+      1
+    ],
+    "unitsPerQuarter": 4
+  },
+  "version": 1
+}

@@ -6,8 +6,37 @@ Click the canvas to focus it. Right-click a cell to inspect it. The outlined arr
 * Return advances one phase. Shift+Return completes a timestamp and advances toward the next event. Stop before stepping out of playback.
 * Arrows move the cursor. X applies the current tool. For a keyboard rectangle press X at each corner. Dragging a brush makes a single undo entry.
 * P selects Pen. 1 through 6 set hue. Brackets lower or raise the level. G opens Glyph. F opens Fish. Escape returns to inspection. H toggles the panel.
-* WASD pans. Minus and equals change zoom. File → Fit grid resets the view. In Trace, the wheel scrolls recent events.
+* WASD pans. Minus and equals change zoom. View → Zoom to Fit resets the view. In Trace, the wheel scrolls recent events.
 * Use Tab to traverse controls. Command or Control plus Return submits a text field. Escape cancels its candidate. Standard S, Shift+S, O, Z and Shift+Z shortcuts with Command or Control save, save as, open, undo and redo.
+
+## The menu bar
+
+On a Mac every command is in the menu bar at the top of the screen. On Windows and Linux the same menus are under the **Menu** button, and Command is Control.
+
+| Menu | What is there |
+| --- | --- |
+| **Shoal** | About, Settings (display size, playback reserve, reduced motion, monochrome) |
+| **File** | New, Open, Open Recent, Close, Save, Save As, Export Audio, Export Recorded Run |
+| **Edit** | Undo, Redo, Cut, Copy, Paste, Delete, Select All, move, rotate or flip a selection, Command Palette |
+| **View** | Canvas, Nest, Trace, Grid Setup, Back, Forward, zoom, Fish Trails, side panel, Full Screen |
+| **Tools** | Every tool |
+| **Part** | New Part, next and previous part, sounds on the grid, rows and loops |
+| **Play** | Play, Stop, Mute, stepping, keeping what the fish changed |
+| **Examples** | The eight lessons, songs, sounds and earlier pieces |
+
+| Shortcut | Does | Shortcut | Does |
+| --- | --- | --- | --- |
+| ⌘N | New | ⌘1 to ⌘4 | Canvas, Nest, Trace, Grid Setup |
+| ⌘O | Open | ⌘[ and ⌘] | Back and forward |
+| ⌘S, ⇧⌘S | Save, Save As | ⇧⌘[ and ⇧⌘] | Previous and next part |
+| ⌘E | Export Audio | ⌘+, ⌘-, ⌘0 | Zoom in, out, to fit |
+| ⌘W | Close | ⌥⌘S | Side panel |
+| ⌘Z, ⇧⌘Z | Undo, Redo | ⌃⌘F | Full screen (Mac) |
+| ⌘X, ⌘C, ⌘V | Cut, Copy, Paste | ⌘. | Stop |
+| ⌘A | Select All | ⌘K | Command Palette |
+| ⌘D | Duplicate selection to cursor | ⌘, | Settings |
+
+Cut, Copy and Paste work on text while you are typing in a box, and on the selected squares otherwise. Paste puts the squares at the cursor and never covers anything. They carry paint, notes, values and actions, but not fish.
 
 ## Moving between views
 
@@ -44,11 +73,11 @@ Each panel has a title bar and a frame. Drag the bar with a grip between two pan
 * **Bodies**: the bar above the painted shapes in Nest. Drag it up for more rows or down to leave only the title.
 * **Expression**: the bar below the instrument text in Nest.
 
-Double-click a bar to return it to its usual size, or choose File → Reset panel sizes for all of them. You can also Tab to a bar and use the arrow keys. Shoal remembers the sizes when you quit. The Panel button (H) hides the side panel. Below 1050 pixels wide the window starts with it hidden.
+Double-click a bar to return it to its usual size, or choose View → Reset Panel Sizes for all of them. You can also Tab to a bar and use the arrow keys. Shoal remembers the sizes when you quit. The Panel button (H) hides the side panel. Below 1050 pixels wide the window starts with it hidden.
 
 ## Sounds on the grid
 
-Choose **File → Put sounds on the grid** to lay every instrument out in ordinary cells beside the notes. Demo Spring Tide, spread out opens this way. Each row is one operator, indented under the one it feeds. Numbers are white boxes. A small coloured square is an input that continues on a row below.
+Choose **Part → Show Sounds on the Grid** to lay every instrument out in ordinary cells beside the notes. Demo Spring Tide, spread out opens this way. Each row is one operator, indented under the one it feeds. Numbers are white boxes. A small coloured square is an input that continues on a row below.
 
 With **Look** or **Note** chosen:
 
@@ -63,11 +92,11 @@ One drag is one undo entry and works while playing. Scroll to zoom toward the po
 
 **Fish can play a sound.** Send one across a number and place **Act → Change the number here** on it. `tune [4, 50, 78]` adds 4 each time and returns to 50 after 78. **Act → Jump to a cell** (`jump [0, 5]`) sends the fish back for another pass. Changed numbers turn yellow. They last until Stop and are never written into the project. Grey numbers, such as the size of a delay, cannot change while sounding.
 
-Where there is no room the grid grows past an edge that does not wrap, behind two black lines, so fish keep their old paths. A grid that wraps both ways cannot grow. **File → Take sounds off the grid** removes the display and keeps the sounds.
+Where there is no room the grid grows past an edge that does not wrap, behind two black lines, so fish keep their old paths. A grid that wraps both ways cannot grow. **Part → Hide Sounds on the Grid** removes the display and keeps the sounds.
 
 ## Several layers in one square
 
-In a packed row or a loop each square can hold a note, up to seven lane values and one operator of the part's sound. Demo Spring Tide, in rows opens this way. **File → Pack each part into one row** does the same to a project laid out in rows of notes. It sounds the same and Undo spreads it out again.
+In a packed row or a loop each square can hold a note, up to seven lane values and one operator of the part's sound. Demo Spring Tide, in rows opens this way. **Part → Pack Each Part into One Row** does the same to a project laid out in rows of notes. It sounds the same and Undo spreads it out again.
 
 | In the square | Shows |
 |---|---|
@@ -114,7 +143,7 @@ The tool column shows five tools: **Look**, **Note**, **Paint**, **Place** and *
 * **Place** opens Glyph, Act and Fish.
 * **Select** opens Move, Copy, Turn and Flip, which act on the selection.
 
-The top bar keeps File, Play, Stop, Undo, Redo and Mute. **More** holds Step once, Run to the next event, Silence everything and reset, and the side panel switch. Keyboard shortcuts are unchanged.
+The top bar keeps Undo, Redo, Play, Stop, Mute and Panel. Everything else is in the [menu bar](#the-menu-bar).
 
 ### Editing a sound on the grid
 
@@ -133,7 +162,7 @@ In **Look**, the lower part of the side panel lists every part with its colour. 
 
 ### Layout
 
-The window is laid out on columns 48 wide. Every top button is two columns, tools and arrows are one, and the side panel is a whole number of columns that the part chooser above it spans exactly. File, Undo and Redo sit on the left, Play, Stop and Mute in the middle of the window, and More on the right. A piece smaller than the canvas sits in its middle. Dragging the side panel's edge moves it one column at a time.
+The window is laid out on columns 48 wide. Every top button is two columns, tools and arrows are one, and the side panel is a whole number of columns that the part chooser above it spans exactly. Undo and Redo sit on the left, Play, Stop and Mute in the middle of the window, and Panel, which hides or shows the side panel, on the right. A piece smaller than the canvas sits in its middle. Dragging the side panel's edge moves it one column at a time.
 
 ### While it plays
 
@@ -146,13 +175,13 @@ The status line at the bottom right shows whether it is playing, the time, the b
 
 ### Wakes and meetings
 
-A drifting fish with a **wake** carries each square's values on to the next square it plays, so the sound inside a loop slowly shifts along the routes the fish take. Stop puts everything back. To keep the changes instead, choose **File → Keep what the fish changed**, while it plays or just after Stop. Undo restores the old values. To give a fish a wake, choose **Fish**, add the word `wake` to the end of its line and press Apply. Remove the word to take it away.
+A drifting fish with a **wake** carries each square's values on to the next square it plays, so the sound inside a loop slowly shifts along the routes the fish take. Stop puts everything back. To keep the changes instead, choose **Play → Keep What the Fish Changed**, while it plays or just after Stop. Undo restores the old values. To give a fish a wake, choose **Fish**, add the word `wake` to the end of its line and press Apply. Remove the word to take it away.
 
 Two drifting fish **meet** when they come within one square of each other. They trade headings. A loop whose first square holds `meet [64]` in place of `cue` starts at the next 64 steps after any meeting. In Spring Tide that is the crash.
 
 ### A new part in one step
 
-Choose **Select** and drag over empty squares, at least 5 by 5. Then choose **File → New part in the selected rectangle** and pick **Plucked string** or **Like** one of your parts. Shoal draws the loop with a starter melody, fills the inside with its sound, connects them, and adds a drifting fish if the grid has none. Press Play. Then use **Note** for the melody, click inside to shape the sound, and open the part in **Nest** to change the sound itself. Stop first. The longer the way round, the longer the phrase.
+Choose **Select** and drag over empty squares, at least 5 by 5. Then choose **Part → New Part** and pick **Plucked string** or **Like** one of your parts. Shoal draws the loop with a starter melody, fills the inside with its sound, connects them, and adds a drifting fish if the grid has none. Press Play. Then use **Note** for the melody, click inside to shape the sound, and open the part in **Nest** to change the sound itself. Stop first. The longer the way round, the longer the phrase.
 
 ### One way of writing
 
@@ -181,9 +210,9 @@ The picture shows the project as written, not what the fish have changed while p
 
 ### Export audio
 
-**File → Export audio...** records the piece from its start to a WAV file. Enter the length in seconds and choose where to save. The status line shows progress, and you can keep working meanwhile. It records the saved state of the grid, not what the fish have changed in the current run.
+**File → Export Audio…** records the piece from its start to a WAV file. Enter the length in seconds and choose where to save. The status line shows progress, and you can keep working meanwhile. It records the saved state of the grid, not what the fish have changed in the current run.
 
-**File → Bend rows into loops** turns a project made of rows into loops of the same length. It sounds the same and Undo straightens it. Stop first. It works only when every row jumps back to its start and nothing else is on the grid.
+**Part → Bend Rows into Loops** turns a project made of rows into loops of the same length. It sounds the same and Undo straightens it. Stop first. It works only when every row jumps back to its start and nothing else is on the grid.
 
 ## Lanes: composing the sound
 
@@ -233,19 +262,19 @@ Inspect a painted cell, then choose Nest. Select New instrument or an existing d
 
 Use Fish to assign the definition by ID, then Glyph to place ! on the start and . on another cell along its path. The gate starts low and ! raises it. A graph that ignores gate may keep sounding after release. Begin with low gain. A release differs from termination, which fades the whole voice. Panic silences and resets the transport.
 
-Changes to paint, instructions, BPM and expressions can be applied while playing. Starting positions and grid dimensions require Stop. File → Capture current grid copies the runtime paint back into the document. Save writes authored state.
+Changes to paint, instructions, BPM and expressions can be applied while playing. Starting positions and grid dimensions require Stop. Play → Keep the Grid as It Is Now copies the runtime paint back into the document. Save writes authored state.
 
 ## Access and recording
 
-Command or Control + K opens the command palette. File → Assign shortcut lets you assign a letter, with Escape to cancel. T toggles recent trails. File offers indexed monochrome, reduced motion and scale. The canvas description follows the selected cell. In Trace enter a fish ID and Apply, or zero for all. Right-click a start to inspect that fish. The third Look field chooses the fish by ID.
+Command or Control + K opens the command palette. Edit → Assign Shortcut lets you assign a letter, with Escape to cancel. T toggles recent trails. File offers indexed monochrome, reduced motion and scale. The canvas description follows the selected cell. In Trace enter a fish ID and Apply, or zero for all. Right-click a start to inspect that fish. The third Look field chooses the fish by ID.
 
-Grid also accepts travel as a fraction, seed and arithmetic mode after gain. For example, append `1/4 1 checked` to charge a quarter unit for travel. File → Export recorded run saves the starting project and a timeline of accepted live edits. Use the CLI replay flag and the same sample rate. A new run replaces the previous recording. Debug edits between phases are outside the sample-level replay contract.
+Grid also accepts travel as a fraction, seed and arithmetic mode after gain. For example, append `1/4 1 checked` to charge a quarter unit for travel. File → Export Recorded Run saves the starting project and a timeline of accepted live edits. Use the CLI replay flag and the same sample rate. A new run replaces the previous recording. Debug edits between phases are outside the sample-level replay contract.
 
 ## Playback and debugging in 0.1.1
 
-Stop, then choose File → Playback reserve. Two blocks follows the device size. The 32 ms, 128 ms and 500 ms options increase pre-rendering to tolerate delays but increase the time until a live edit is heard. They are minimums rounded up to a control boundary. The status bar distinguishes consumed and rendered frames. The inspector uses the most recent published state at or before the consumed position. Panic always flushes buffered sound.
+Stop, then choose Shoal → Settings → Playback reserve. Two blocks follows the device size. The 32 ms, 128 ms and 500 ms options increase pre-rendering to tolerate delays but increase the time until a live edit is heard. They are minimums rounded up to a control boundary. The status bar distinguishes consumed and rendered frames. The inspector uses the most recent published state at or before the consumed position. Panic always flushes buffered sound.
 
-Use File → Retry selected suspended fish after correcting a recoverable fault. The command retries the pending phase with a fresh budget. A captured instruction does not change when its cell is repainted. Use Stop to start again from edited source when recovery needs a new initial state.
+Use Play → Retry Selected Fish after correcting a recoverable fault. The command retries the pending phase with a fresh budget. A captured instruction does not change when its cell is repainted. Use Stop to start again from edited source when recovery needs a new initial state.
 
 In Nest, painted bodies appear beneath the tree. Drag a body to an argument or select a node and click a body. The menu can replace the argument with a live anchor or copy the value as a number. Use 1–9 for the visible bodies and Page Up / Page Down for more. Placement actions update the draft. Apply commits. A red outline during a drag indicates an invalid replacement.
 

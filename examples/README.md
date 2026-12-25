@@ -1,6 +1,19 @@
+# Learn, step by step
+
+Eight pieces, each adding one idea to the one before, ending in a full song. Choose **Examples → Learn, Step by Step**, or launch with `--learn 1` to `--learn 8`. Press **Space** to play and stop. Undo restores anything you change.
+
+1. **[One note](Learn1OneNote.shoal).** The arrow is a fish. It swims round 16 squares, one bar, and the coloured squares are a note. *Try it:* choose **Note** and make the note longer or shorter.
+2. **[A melody](Learn2Melody.shoal).** Two bars of notes. The height of each one is its pitch. *Try it:* in **Note**, drag a note up or down.
+3. **[A lane](Learn3Lane.shoal).** The same melody with a richer sound, and a second line round the loop that opens and closes its filter. *Try it:* in **Look**, drag along the squares to redraw the filter.
+4. **[Inside the loop](Learn4Inside.shoal).** The squares inside a loop are its sound, here its level and echo. A loose fish now starts the melody by swimming inside, and sets the sound by where it is. When it leaves, the melody finishes its round and waits. *Try it:* drag across the inside to change what the fish finds.
+5. **[A beat](Learn5Beat.shoal).** One sound can hold a whole drum kit. The note's height chooses the drum: 1 kick, 2 snare, 3 hat, 4 kick and hat, 5 quiet snare, 6 open hat, 7 kick and snare, 8 rim. *Try it:* move some heights to make your own pattern.
+6. **[Loops in loops](Learn6Nested.shoal).** The beat sits inside a four-bar bass line. A fish in the outer part plays the bass alone, and a fish inside both plays both. *Try it:* stop, choose **Fish** and aim the loose fish elsewhere.
+7. **[Fish that arrange](Learn7Wander.shoal).** Five parts and two loose fish, which decide what plays when. Their wakes carry sound settings from square to square, and when they meet the crash plays. *Try it:* watch the part list in the side panel to see what is playing and what starts next.
+8. **[Harbour Lights](Learn8HarbourLights.shoal).** A full song in A minor at 104 bpm: beat, bass, pad, plucks, bells, lead and crash, over the chords Am, F, C and G. It opens with the lead alone and builds. The beat arrives after about 40 seconds and drops out twice for quieter stretches. It plays on until you stop it. **File → Export Audio** saves as much of it as you like.
+
 # Crosscurrent
 
-Open Crosscurrent.shoal in Shoal and press Space. The demo build also includes File → Demo Crosscurrent. Use T for trails. Keep playback volume low.
+Open Crosscurrent.shoal in Shoal and press Space. The demo build also includes Examples → Earlier Pieces → Crosscurrent. Use T for trails. Keep playback volume low.
 
 1. The upper fish crosses red into cyan. That hue change raises the gate on Shoal's 440 Hz test probe. The small square at (14,2) releases it.
 2. The lower fish reads the upper voice's previous complete 64-frame RMS measurement at (11,8). The underscore above it branches on zero. Sound sends it left around the yellow loop, silence sends it right around the blue loop.
@@ -10,7 +23,7 @@ Open Crosscurrent.shoal in Shoal and press Space. The demo build also includes F
 
 # Spring Tide
 
-A piece in A minor at 120 bpm with twelve parts and no timeline. Choose **File → Demo Spring Tide** or launch with `--song`.
+A piece in A minor at 120 bpm with twelve parts and no timeline. Choose **Examples → Spring Tide** or launch with `--song`.
 
 Arrangement, notes and sound share one 44 x 40 field. Each part is a loop of notes, 2 to 4 bars round, and it owns every square it encloses: that inside is its sound. The four drum loops sit inside other loops, so a fish there plays both. Four fish drift across everything. A part plays while fish visit it, the square under a fish sets its filter, FM, echo and so on, and the melody turns the fish.
 
@@ -25,7 +38,7 @@ The same start always gives the same performance.
 
 # Acid Breaks
 
-Squelching acid lines over fast chopped breakbeats, at 152 bpm on a 44 x 24 field. Choose **File → Demo Acid Breaks** or launch with `--acid`.
+Squelching acid lines over fast chopped breakbeats, at 152 bpm on a 44 x 24 field. Choose **Examples → Acid Breaks** or launch with `--acid`.
 
 * **Two acid lines** fill the top half. Each is a loop of sixteenth notes through a resonant filter, with lanes for squelch and decay round the loop and resonance, cutoff and drive inside it. Pitch glides from note to note.
 * **Two breaks sit inside them.** A break is one sound holding a whole kit, and the height of each note chooses the drum: 1 kick, 2 snare, 3 hat, 4 kick and hat, 5 ghost snare, 6 open hat, 7 kick and snare, 8 rim. Redrawing the heights re-chops the break.
@@ -37,6 +50,6 @@ The same start always gives the same performance.
 
 # Crosswinds
 
-Five fish cross one field of bars, each at its own angle. Choose **File → Demo Crosswinds** or launch with `--crosswinds`. Every bar plays its pitch when any fish touches it, so the angle decides the melody and rhythm. One swims straight, one diagonally, and the others at `[3, 1]`, `[-1, 3]` and `[-5, 2]`. The bass takes two units per step. The field wraps, so each course returns to its start after a different time.
+Five fish cross one field of bars, each at its own angle. Choose **Examples → Crosswinds** or launch with `--crosswinds`. Every bar plays its pitch when any fish touches it, so the angle decides the melody and rhythm. One swims straight, one diagonally, and the others at `[3, 1]`, `[-1, 3]` and `[-5, 2]`. The bass takes two units per step. The field wraps, so each course returns to its start after a different time.
 
 Stop, choose **Fish**, then drag from a fish to aim it somewhere else.

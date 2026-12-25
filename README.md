@@ -1,8 +1,10 @@
-# Shoal 0.2.0
+# Shoal 0.2.1
 
 See [Tidal Glass Noise](docs/Noise.md) for the four-source noise panel. Build the desktop target and launch with `--quartet` to open it.
 
-Start with [subtractive and FM synthesis](docs/Synthesis.md#subtractive-and-fm): File → Demo Night Tide or Demo Glass Keys. For a complete arranged piece choose [Demo Spring Tide](examples/README.md#spring-tide).
+New to Shoal? Choose **Examples → Learn, Step by Step** for [eight pieces](examples/README.md#learn-step-by-step) that go from one note to a full song.
+
+Start with [subtractive and FM synthesis](docs/Synthesis.md#subtractive-and-fm): Examples → Sounds → Night Tide or Demo Glass Keys. For a complete arranged piece choose [Demo Spring Tide](examples/README.md#spring-tide).
 
 Try [Tidal Glass](docs/TidalGlass.md) for a stereo demonstration of both operator groups.
 
@@ -16,7 +18,7 @@ The default two-block simulator passed ten minutes with zero underruns. Both the
 
 ## Try it
 
-Open Shoal, choose **File → A Geometry**, then **Event**. The fish waits at the colon until sample 6000. **Step** duplicates the value on its stack. **Trace** shows the crossing and stack sizes. **Stop** restores the authored start. The examples test language features. They do not contain songs.
+Open Shoal, choose **Examples → Grid Language → Geometry**, then **Event**. The fish waits at the colon until sample 6000. **Step** duplicates the value on its stack. **Trace** shows the crossing and stack sizes. **Stop** restores the authored start. The examples test language features. They do not contain songs.
 
 For a first sound, start a new project, choose Nest and apply the default subtractive voice. Use Fish to set the start at (0,0) to `1 1 1/1` facing east. Place ! on (0,0) and . on (1,0) with Glyph. Choose Play at low output volume. Stop or F12 resets it. Empty programs without a wait will suspend. Hardware playback requires a working default output device.
 
@@ -59,4 +61,4 @@ Copyright (C) 2026 maetyu-d. Shoal is free software under the [GNU Affero Genera
 
 ## Crosscurrent
 
-Choose File → Demo Crosscurrent or launch the desktop app with --demo. Press Space to play. The [editable demo](examples/Crosscurrent.shoal) shows one fish controlling another through a signal meter. See the [walkthrough](examples/README.md).
+Choose Examples → Earlier Pieces → Crosscurrent or launch the desktop app with --demo. Press Space to play. The [editable demo](examples/Crosscurrent.shoal) shows one fish controlling another through a signal meter. See the [walkthrough](examples/README.md).

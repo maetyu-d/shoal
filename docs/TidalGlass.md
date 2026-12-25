@@ -14,7 +14,7 @@ Open **Tidal Glass.app** and press **Play** at a low listening volume. The row a
 * **Look** shows the original Crosscurrent grid. The upper fish triggers the sound. The lower one samples its RMS level and paints a yellow or blue indicator. **Nest** returns to the instrument.
 * Select a branch header and click **Focus** to see its inputs. **Show all** returns to the stereo root. The LIVE sliders commit immediately. Inspector changes wait for **Apply instrument**.
 * **Body** sets the extended oscillator layer's level. **FM depth** changes the strength of the saw modulation driving horn. **Filter** is the Wanilla rate control. **Asymmetry** changes both shape and pitch. **Tail ms** controls the final envelope segment. **Spread s** delays the shared signal on the right.
-* Use **File → Save As** to save a variation. **File → Demo Tidal Glass** reloads the original patch. Presets leave unrelated edits intact. Changing an operator used by the panel can return Nest to ordinary automatic controls.
+* Use **File → Save As** to save a variation. **Examples → Sounds → Tidal Glass** reloads the original patch. Presets leave unrelated edits intact. Changing an operator used by the panel can return Nest to ordinary automatic controls.
 
 ## Signal path
 

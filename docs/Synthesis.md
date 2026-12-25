@@ -1,6 +1,6 @@
 # Crosscurrent • Wanilla and Extended
 
-Open Crosscurrent Wanilla.app and press Play. Choose **File → Demo Crosscurrent Extended** for the second patch. The original Crosscurrent and Crosscurrent Synth demos remain available. Use **Look** to watch the fish and **Nest** to edit the sound. Use Save As before switching if you want to keep edits.
+Open Crosscurrent Wanilla.app and press Play. Choose **Examples → Earlier Pieces → Crosscurrent Extended** for the second patch. The original Crosscurrent and Crosscurrent Synth demos remain available. Use **Look** to watch the fish and **Nest** to edit the sound. Use Save As before switching if you want to keep edits.
 
 The **LIVE** sliders change sound during playback. A drag makes one Undo step and updates at up to 25 Hz plus the final release. Each change uses a 128-frame crossfade. The side inspector edits a draft. Apply instrument or Revert to resume live control. Nest binds at most six sliders to the first in-range numeric leaf for each supported label. If several slots share a name, moving the slider selects its matching leaf. Double-click a header for a closer view.
 
@@ -8,8 +8,8 @@ The **LIVE** sliders change sound during playback. A drag makes one Undo step an
 
 This is the main synthesis set, at the top of **Choose operator**. It is ported from the SHLsp_extended desktop engine (same revision as below), which works in familiar units: oscillators tuned in Hz, simple filters, timed envelopes and a clock. New instruments start with the subtractive voice. Select the output and choose **Choose operator → Voices** for a ready-made subtractive or FM voice.
 
-* **Subtractive**: `xsaw` or `xsquare` into `xwave`, with `shenv` on the filter's Rate. Hear it in **File → Demo Night Tide**.
-* **FM**: put one `xhorn` in another's Nume. The inner Mul is the FM depth, the inner Add sets the pitch. Hear it in **File → Demo Glass Keys**.
+* **Subtractive**: `xsaw` or `xsquare` into `xwave`, with `shenv` on the filter's Rate. Hear it in **Examples → Sounds → Night Tide**.
+* **FM**: put one `xhorn` in another's Nume. The inner Mul is the FM depth, the inner Add sets the pitch. Hear it in **Examples → Sounds → Glass Keys**.
 
 | Shoal | Source | Required inputs | Behaviour |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ The sh prefix avoids collisions with existing Shoal operators. The [Fish palette
 
 ## More Shlisp operators
 
-These complete most of the Wanilla palette. Inputs follow the same rules as above, and extra arguments still alternate multiply and add. They were ported from revision 0bb75845bf951015bbfbabb5dbc4ae91d8e1cba4 of the same repository. Choose **File → Demo Undertow** (or launch with `--undertow`) to hear strings, grains and water drops driven by one `togo` sequence.
+These complete most of the Wanilla palette. Inputs follow the same rules as above, and extra arguments still alternate multiply and add. They were ported from revision 0bb75845bf951015bbfbabb5dbc4ae91d8e1cba4 of the same repository. Choose **Examples → Sounds → Undertow** (or launch with `--undertow`) to hear strings, grains and water drops driven by one `togo` sequence.
 
 | Shoal | Shlisp | Required inputs | Behaviour |
 | --- | --- | --- | --- |
