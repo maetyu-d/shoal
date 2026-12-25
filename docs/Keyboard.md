@@ -16,7 +16,7 @@ On a Mac every command is in the menu bar at the top of the screen. On Windows a
 | Menu | What is there |
 | --- | --- |
 | **Shoal** | About, Settings (display size, playback reserve, reduced motion, monochrome) |
-| **File** | New, Open, Open Recent, Close, Save, Save As, Export Audio, Export Recorded Run |
+| **File** | New, Open, Open Recent, Close, Save, Save As, Import Sound, Export Audio, Export Recorded Run |
 | **Edit** | Undo, Redo, Cut, Copy, Paste, Delete, Select All, move, rotate or flip a selection, Command Palette |
 | **View** | Canvas, Nest, Trace, Grid Setup, Back, Forward, zoom, Fish Trails, side panel, Full Screen |
 | **Tools** | Every tool |
@@ -210,6 +210,8 @@ The picture shows the project as written, not what the fish have changed while p
 
 ### Export audio
 
+**File → Import Sound…** brings a WAV file into the project as a sound that a part can play with `(sample name (strike) 1 0)`. The status line gives the name it was stored under. See [Recorded sounds](Language.md#recorded-sounds).
+
 **File → Export Audio…** records the piece from its start to a WAV file. Enter the length in seconds and choose where to save. The status line shows progress, and you can keep working meanwhile. It records the saved state of the grid, not what the fish have changed in the current run.
 
 **Part → Bend Rows into Loops** turns a project made of rows into loops of the same length. It sounds the same and Undo straightens it. Stop first. It works only when every row jumps back to its start and nothing else is on the grid.
@@ -244,7 +246,7 @@ A row counts as notes when an instrument's fish starts facing east and every pai
 
 ## Recreate Geometry
 
-Choose Grid setup. Enter `5 1 0 0 120 4 0.125` and Apply. The fields give width, height, wrap flags, BPM, subdivisions and gain. Fit the grid. Starting at the left, use 1 X, Right X, Right 2 X, Right ] X. Choose Glyph and select the colon, apply, move right and place @. Stop then Event should reach frame 6000. Step executes the colon. Trace shows the stack change.
+Choose Grid setup. Enter `5 1 0 0 120 4 0.125` and Apply. The fields give width, height, wrap flags, BPM, subdivisions and gain. The box then shows four more that may be left off: travel, seed, arithmetic, and the size of the shared room from 0 to 1. Fit the grid. Starting at the left, use 1 X, Right X, Right 2 X, Right ] X. Choose Glyph and select the colon, apply, move right and place @. Stop then Event should reach frame 6000. Step executes the colon. Trace shows the stack change.
 
 ## Recreate Orientation
 

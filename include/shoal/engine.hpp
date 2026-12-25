@@ -930,7 +930,10 @@ struct Engine {
     };
     map<Id, Graph> graphs;
     map<Id, Voice> voices;
-    U clipped = 0;
+    U clipped = 0;  // Samples that came out over full level, before the limiter.
+    Room room;
+    float held = 1; // The limiter's gain.
+    int holding = 0; // Samples before it starts to let go.
     V meter(Id id, const string &key) {
         if (!fish.count(id) || fish.at(id).status == "dead" || !voices.count(id))
             return V::fixed(0);
@@ -994,6 +997,7 @@ struct Engine {
     }
     Stereo audio() {
         double l = 0, r = 0;
+        float bus = 0;
         for (auto &[id, f] : fish) {
             auto it = voices.find(id);
             if (it == voices.end() && !f.trig)
@@ -1025,6 +1029,7 @@ struct Engine {
                     return there;
                 });
             Stereo s = v.id ? v.active.process(fs, p, f, read) : Stereo{};
+            float sent = v.id ? v.active.sent : 0;
             if (v.active.resets && !(v.active.resets & (v.active.resets - 1)) &&
                 v.active.resets != v.reported) {
                 v.reported = v.active.resets;
@@ -1034,6 +1039,7 @@ struct Engine {
                 auto a = v.old.process(fs, p, f, read);
                 float t = 1.f - float(--v.fade) / v.length;
                 s = {lerp(a.l, s.l, t), lerp(a.r, s.r, t)};
+                sent = lerp(v.old.sent, sent, t);
                 if (!v.fade)
                     v.old = {};
             }
@@ -1044,12 +1050,30 @@ struct Engine {
             v.squares += m * m;
             l += s.l;
             r += s.r;
+            bus += sent;
             if (end && !v.fade)
                 voices.erase(id);
         }
+        if (bus != 0 || room.wet) {
+            if (room.fs != fs)
+                room.prepare(fs);
+            auto back = room.process(bus, float(p.room));
+            l += back.l;
+            r += back.r;
+        }
         l *= p.gain;
         r *= p.gain;
-        clipped += abs(l) > 1 || abs(r) > 1;
+        // A limiter in place of a hard edge: it turns down at once, waits a moment and lets go over a fifth of a second.
+        double most = max(abs(l), abs(r));
+        clipped += most > 1;
+        if (most * held > 1)
+            held = float(1 / most), holding = fs / 50;
+        else if (holding)
+            holding--;
+        else if (held < 1)
+            held = min(1.f, held + (1 - held) * 5.f / fs + 1e-7f);
+        if (held < 1)
+            l *= held, r *= held;
         return {float(clamp(l, -1., 1.)), float(clamp(r, -1., 1.))};
     }
     void edit(const Project &before, const Project &after, map<Id, Graph> compiled) {

@@ -566,6 +566,14 @@ Two more move or repeat a sound:
 (out (echo (mul (phaser (super 220 0.4) 0.3 0.9) (mul (adsr (strike) 0.005 0.12 0 0.12) 0.7)) 0.5 0.55 0.5))
 ```
 
+**One room for everything.** A `reverb` inside a sound is a room for that part alone. To put several parts in the same room, wrap each in `send`:
+
+```lisp
+(out (send (mul (tri 660) (adsr (strike) 0.005 0.2 0 0.2)) 0.3))
+```
+
+`(send sound amount)` passes its sound on unchanged and also puts that much of it into a room the whole piece shares. The room comes back on both speakers, a little different on each side, and keeps ringing after the part has stopped. Its size, from 0 to 1, is the last number in **Grid setup**, or `"room"` in a file's settings.
+
 `pan` goes in place of `out` and puts the sound somewhere between the speakers, from -1 on the left to 1 on the right. The place can move:
 
 ```lisp
@@ -580,6 +588,27 @@ A filter with plenty of ring turns hiss into wind, and a slow wave makes it gust
 
 Hear many of these pieces together in **Examples → Lantern Reef**.
 
+### Recorded sounds
+
+A piece can carry recorded sounds of its own: a drum hit, a voice, a whole breakbeat. In the app choose **File → Import Sound…** and pick a WAV file. It is stored inside the project under a short name made from the file's name, and travels with the piece when you save or share it. A project holds up to 16 sounds of up to 20 seconds each.
+
+```lisp
+(out (sample hit (strike) 1 0))
+```
+
+`(sample name strike speed start)` plays the sound once from each strike.
+
+- **Speed** 1 is as recorded, 2 is twice as fast and an octave up, 0.5 is half speed and an octave down. A negative speed plays it backwards.
+- **Start** is where to begin, from 0 at the beginning to 1 at the end.
+
+Because start can be anything, a note's height can choose which part of a recording plays. This is how a breakbeat is chopped. With a break of eight beats, each height plays from a different beat:
+
+```lisp
+(out (mul (sample hit (strike) 1 (sequence (mul (geo h) 0.015625) 0.875 0 0.125 0.25 0.375 0.5 0.625 0.75)) (adsr (gate) 0.001 0.05 1 0.02)))
+```
+
+The `adsr` cuts each slice off when its note ends, so short notes make short chops. Put the speed on a dial and a lane can bend the pitch. Hear and redraw one in **Examples → Sounds → Chopped**.
+
 ### The older set
 
 The x pieces are tidy versions of an older, wilder set, modelled on a small hardware synthesiser called the Shnth. Those pieces are still here, under **Choose operator → Shlisp**, and are worth exploring for strange sounds: `string`, `shzither` and `water` for plucked and struck things, `fog`, `haze` and `swamp` for clouds of grains, `togo` and `ladder` for stepping through lists, `fourses` for lopsided waves.
@@ -592,6 +621,7 @@ Their numbers run from -128 to 127 and pitches are not in Hz, so tune them by ea
 - **A `reverb` or `echo` rings on after the note.** That is usually what you want, but it means a part takes a moment to fall silent.
 - **Every part of a sound runs all the time**, even a list item that is not chosen at the moment.
 - **Noise is repeatable.** A piece sounds the same each time unless you change its seed.
+- **Nothing comes out over full level.** If a piece gets too loud, a limiter turns the whole mix down for a moment where it used to distort. It is still better to lower the piece's gain, so the loudest moments keep their punch.
 - **Changing a sound while it plays** is smooth: the old version fades into the new one.
 - **A sound that ignores the note never stops.** If nothing in it uses `(gate)` or `(trig)`, it keeps sounding after the note ends.
 
@@ -762,6 +792,7 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | `(tear hz ratio)` | A sawtooth restarted by another. Ratio is colour, from 1 to 32 |
 | `(pluck (strike) hz ring bright)` | A plucked string that rings for that many seconds |
 | `(chime (strike) hz ring metal)` | A struck bar, from wood at 0 to metal at 1 |
+| `(sample name strike speed start)` | Plays a recorded sound kept in the project. Start runs from 0 to 1 |
 | `(note key)` | The Hz of a piano key. 69 is 440 Hz and 60 is middle C |
 | `(noise)` | Hiss |
 | `(dust rate)` | Random clicks, about that many a second |
@@ -787,6 +818,7 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | `(chorus sound speed depth)` | Adds a drifting copy, to thicken |
 | `(phaser sound speed depth)` | A slow, watery sweep |
 | `(echo sound seconds repeat dark)` | The sound and its repeats, up to 2 seconds apart |
+| `(send sound amount)` | Passes the sound on, and puts that much into the room the piece shares |
 | `(reverb sound size wet)` | A room. Size and wet run from 0 to 1 |
 | `(mul a b)` `(add a b)` `(sub a b)` `(div a b)` | Arithmetic |
 | `(mix a b ...)` | Adds up to 16 things |
@@ -869,5 +901,7 @@ In a file, white is 0 and black is 1. A colour is 2 + hue + 6 × lightness, with
 ### Files
 
 A project saved from the app is a PNG picture of its grid with the whole piece stored inside, so the picture is the piece. The `.shoal` files in this guide are the same piece as plain text, and the app opens both.
+
+Recorded sounds are stored in the file too, under `"samples"`, each with a `name`, a `rate` and its `data`, so a piece never depends on files elsewhere.
 
 For the exact rules behind every statement here, see the [specification](Specification.md). To check or play a file without the app, see the [command line](CLI.md).

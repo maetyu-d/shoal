@@ -3,6 +3,7 @@
 #if !CORE_ONLY
 #include <shoal/edit.hpp>
 #include <shoal/notes.hpp>
+#include <shoal/wav.hpp>
 #endif
 using namespace shoal;
 int main() {
@@ -396,6 +397,161 @@ int main() {
                 failed = true;
             }
             check(failed, bad);
+        }
+    }
+    {
+        // The shared room: a part that sends leaves a tail on both sides, one that does not leaves none.
+        auto doc = [](string expr, string more = "") {
+            return (J::parse(R"({"schema":"shoal","version":1,"settings":{"masterGain":1,"travel":[1,1])" + more +
+                                   R"(},"grid":{"width":64,"height":1,"cells":[[0,0,11,"!",0,[1]],[1,0,0," ",1]]},
+              "actions":[{"id":1,"op":"release","args":[]}],"instruments":[{"id":1,"name":"T","expr":")" + expr +
+                                   R"("}],"fish":[{"id":1,"x":0,"y":0,"dir":"E","instrument":1}]})"));
+        };
+        auto piece = [&](string expr, string more = "") { return decode(doc(expr, more)); };
+        auto tail = [&](Project q) {
+            Engine e(q);
+            vector<Stereo> b(48000);
+            e.render(b);
+            float l = 0, r = 0, diff = 0;
+            for (int i = 24000; i < 48000; i++)
+                l = max(l, abs(b[i].l)), r = max(r, abs(b[i].r)), diff = max(diff, abs(b[i].l - b[i].r));
+            check(!e.failed);
+            return array<float, 3>{l, r, diff};
+        };
+        string hit = "(mul (noise) (mul 0.4 (env (gate) 0.001 0.01)))"; // Quiet enough to stay under the limiter.
+        auto dry = tail(piece("(out " + hit + ")")), wet = tail(piece("(out (send " + hit + " 1))")),
+             small = tail(piece("(out (send " + hit + " 1))", R"(,"room":0)")), half = tail(piece("(out (send " + hit + " 0.5))"));
+        check(dry[0] == 0 && wet[0] > .001 && wet[1] > .001 && wet[2] > wet[0] * .1, "room tail");
+        check(small[0] < wet[0] * .2 && abs(half[0] * 2 - wet[0]) < wet[0] * .01, "room size");
+        // Send passes its sound on unchanged.
+        {
+            Engine a(piece("(out (mul (wave 440) (gate)))")), b(piece("(out (send (mul (wave 440) (gate)) 0))")); // Noise would differ by its place in the sound.
+            vector<Stereo> x(4800), y(4800);
+            a.render(x), b.render(y);
+            for (int i = 0; i < 4800; i++)
+                check(x[i].l == y[i].l && x[i].r == y[i].r, "send passes on");
+        }
+        check(canonical(doc("(out 0)", R"(,"room":0.3)")).at("settings").at("room") == .3, "room saved");
+        check(!canonical(doc("(out 0)")).at("settings").contains("room"), "room left out");
+        for (string bad : {R"(,"room":2)", R"(,"room":"big")"}) {
+            bool failed = false;
+            try {
+                piece("(out 0)", bad);
+            } catch (...) {
+                failed = true;
+            }
+            check(failed, bad);
+        }
+        // The limiter: under full level nothing changes, over it the peaks are held at full level
+        // without the flat tops of clipping, and it lets go afterwards.
+        {
+            Engine quiet(piece("(out (mul (wave 440) 0.99))")), loud(piece("(out (mul (wave 440) (add 0.5 (mul 3.5 (gate)))))"));
+            vector<Stereo> q(48000), b(48000);
+            quiet.render(q), loud.render(b);
+            Graph plain("(out (mul (wave 440) 0.99))");
+            plain.prepare(48000, 1, 1, 1);
+            for (int i = 0; i < 2000; i++)
+                check(abs(q[i].l) <= .9901f && quiet.held == 1, "limiter idle");
+            float top = 0;
+            int flat = 0;
+            for (int i = 0; i < 20000; i++)
+                top = max(top, abs(b[i].l)), flat += i && abs(b[i].l) > .999f && abs(b[i - 1].l) > .999f;
+            check(loud.clipped > 100 && top <= 1 && top > .99f && flat < 300, "limiter holds");
+            float after = 0;
+            for (int i = 43200; i < 48000; i++)
+                after = max(after, abs(b[i].l));
+            check(abs(after - .5f) < .02f && loud.held > .97f, "limiter lets go");
+        }
+    }
+    {
+        // Sounds kept in the project. A ramp makes position readable from the output.
+        vector<float> ramp(1000);
+        for (int i = 0; i < 1000; i++)
+            ramp[i] = i / 1000.f;
+        auto back = unpackSound(packSound(ramp));
+        check(back->size() == 1000 && abs((*back)[500] - .5f) < 1e-4f && unpackSound(packSound(ramp)) == back, "sound packing");
+        for (int n : {1, 2, 3, 4, 5})
+            check(unpackSound(packSound(span(ramp).first(n)))->size() == size_t(n));
+        Project with;
+        with.sounds["ramp"] = {24000, back};
+        auto run = [&](string expr, int frames, vector<int> strikes = {0}) {
+            Graph g(expr);
+            check(Graph(g.print()).print() == g.print(), expr);
+            g.prepare(48000, 1, 1, 1);
+            Fish who;
+            who.gate = true;
+            vector<float> out;
+            for (int i = 0; i < frames; i++) {
+                who.trig = ranges::count(strikes, i) > 0;
+                out.push_back(g.process(48000, with, who, read).l);
+            }
+            return out;
+        };
+        auto a = run("(out (sample ramp (trig) 1 0))", 2400); // At half the rate, it lasts twice its length.
+        check(a[0] == 0 && abs(a[1000] - .5f) < .002f && abs(a[1998] - .999f) < .002f && a[2010] == 0, "sample plays once");
+        auto fast = run("(out (sample ramp (trig) 2 0))", 1200);
+        check(abs(fast[500] - .5f) < .002f && fast[1010] == 0, "sample speed");
+        auto rev = run("(out (sample ramp (trig) -1 0))", 2400);
+        check(abs(rev[0] - .999f) < .002f && abs(rev[1000] - .499f) < .002f && rev[2010] == 0, "sample backwards");
+        auto mid = run("(out (sample ramp (trig) 1 0.5))", 1200);
+        check(abs(mid[0] - .4995f) < .002f && mid[1010] == 0, "sample start");
+        auto again = run("(out (sample ramp (strike) 1 0))", 1200, {0, 600});
+        check(abs(again[598] - .2985f) < .002f && again[601] < .002f && abs(again[801] - .1f) < .002f, "sample strikes again"); // A strike begins one sample after the note.
+        check(ranges::all_of(run("(out (sample missing (trig) 1 0))", 100), [](float v) { return v == 0; }), "missing sound is silent");
+        for (string bad : {"(out (sample 1 (trig) 1 0))", "(out (sample ramp (trig) 1))"}) {
+            bool failed = false;
+            try {
+                Graph u(bad);
+            } catch (...) {
+                failed = true;
+            }
+            check(failed, bad);
+        }
+        // In a file, and the limits on one.
+        auto file = [&](J samples) {
+            auto j = J::parse(R"({"schema":"shoal","version":1,"grid":{"width":4,"height":1,"cells":[]},"instruments":[],"fish":[]})");
+            j["samples"] = samples;
+            return decode(j);
+        };
+        J one{{"name", "ramp"}, {"rate", 24000}, {"data", packSound(ramp)}};
+        auto loaded = file(J::array({one}));
+        check(loaded.sounds.at("ramp").rate == 24000 && loaded.sounds.at("ramp").data == back, "sound in a file");
+        J named = one, slow = one, odd = one, extra = one;
+        named["name"] = "1 bad", slow["rate"] = 10, odd["data"] = "AAA", extra["loop"] = true;
+        for (auto bad : {J::array({one, one}), J::array({named}), J::array({slow}), J::array({odd}), J::array({extra}), J(3)}) {
+            bool failed = false;
+            try {
+                file(bad);
+            } catch (...) {
+                failed = true;
+            }
+            check(failed, "bad sound " + bad.dump().substr(0, 40));
+        }
+        // WAV files: 16-bit stereo and 32-bit decimal mono.
+        auto wav = [](int kind, int channels, int bits, string data) {
+            string b = "RIFF____WAVEfmt ";
+            auto put = [&](uint32_t v, int n) {
+                for (int k = 0; k < n; k++)
+                    b += char(v >> (8 * k));
+            };
+            put(16, 4), put(kind, 2), put(channels, 2), put(22050, 4), put(22050 * channels * bits / 8, 4), put(channels * bits / 8, 2), put(bits, 2);
+            b += "LIST", put(3, 4), b += "abc", b += char(0); // A chunk of odd length to step over.
+            b += "data", put(data.size(), 4);
+            return b + data;
+        };
+        auto pcm = readWav(wav(1, 2, 16, string("\x00\x40\x00\x40\x00\xc0\x00\x40", 8)));
+        check(pcm.rate == 22050 && pcm.data->size() == 2 && (*pcm.data)[0] == .5f && (*pcm.data)[1] == 0, "wav 16-bit stereo");
+        float half = .25f;
+        auto flt = readWav(wav(3, 1, 32, string((char *)&half, 4)));
+        check(flt.data->size() == 1 && (*flt.data)[0] == .25f, "wav decimals");
+        for (string bad : {string("nope"), wav(1, 1, 12, "ab"), wav(1, 1, 16, "")}) {
+            bool failed = false;
+            try {
+                readWav(bad);
+            } catch (...) {
+                failed = true;
+            }
+            check(failed, "bad wav");
         }
     }
     for (string s : {"(out (add@2 1 (tap 2)))", "(out (mul 1))", "(out@1 (gate@1))"}) {

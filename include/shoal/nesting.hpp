@@ -84,6 +84,7 @@ inline const vector<Form> forms{
     {"Sources", "super", {"Frequency", "Spread"}, {"110", "0.5"}},
     {"Sources", "hollow", {"Frequency", "Width"}, {"220", "0.5"}},
     {"Sources", "tear", {"Frequency", "Ratio"}, {"110", "2.5"}},
+    {"Sources", "sample", {"Name", "Strike", "Speed", "Start"}, {"hit", "(strike)", "1", "0"}},
     {"Sources", "pluck", {"Strike", "Frequency", "Ring", "Bright"}, {"(strike)", "220", "2", "0.6"}},
     {"Sources", "chime", {"Strike", "Frequency", "Ring", "Metal"}, {"(strike)", "440", "1.5", "0.5"}},
     {"Sources", "noise", {}, {}},
@@ -122,6 +123,7 @@ inline const vector<Form> forms{
     {"Time", "comb", {"Signal", "Delay", "Feedback", "Maximum"}, {"0", "0.1", "0.4", "1"}},
     {"Time", "chorus", {"Signal", "Speed", "Depth"}, {"0", "0.6", "0.5"}},
     {"Time", "reverb", {"Signal", "Size", "Wet"}, {"0", "0.7", "0.3"}},
+    {"Time", "send", {"Signal", "Amount"}, {"0", "0.3"}},
     {"Time", "phaser", {"Signal", "Speed", "Depth"}, {"0", "0.3", "0.8"}},
     {"Time", "echo", {"Signal", "Seconds", "Repeat", "Dark"}, {"0", "0.35", "0.5", "0.5"}}};
 // Complete voices, offered at the root.

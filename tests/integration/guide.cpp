@@ -23,6 +23,10 @@ static J note(const string &expr) {
       "actions":[{"id":2,"op":"release","args":[]}],"instruments":[{"id":1,"name":"Tone","expr":""}],
       "fish":[{"id":1,"x":0,"y":0,"dir":"E","instrument":1}]})");
     j["instruments"][0]["expr"] = expr;
+    vector<float> hit(12000); // A short falling tone, for examples that play a recorded sound.
+    for (int i = 0; i < 12000; i++)
+        hit[i] = .8f * sin(i * .1f) * (1 - i / 12000.f);
+    j["samples"] = J::array({J{{"name", "hit"}, {"rate", 24000}, {"data", packSound(hit)}}});
     return j;
 }
 int main(int argc, char **argv) {

@@ -122,7 +122,9 @@ enum class Op : uint8_t {
     kstrike,
     kcrush,
     kphaser,
-    kecho
+    kecho,
+    ksend,
+    ksample
 };
 struct Node {
     Op code = Op::none;
@@ -149,6 +151,7 @@ struct Graph {
     int root = 0;
     size_t memory = 0;
     U zeros = 0, resets = 0;
+    float sent = 0; // What this sample put into the shared room.
     void skip() {
         while (pos < source.size()) {
             char c = source[pos];
@@ -395,7 +398,7 @@ struct Graph {
                 {"xpulse", 1},
                 {"sawtooth", 1}, {"tri", 1}, {"fm", 3}, {"low", 3}, {"high", 3}, {"band", 3},
                 {"adsr", 5}, {"drive", 2}, {"note", 1}, {"pan", 2}, {"chorus", 3}, {"reverb", 3},
-                {"super", 2}, {"hollow", 2}, {"tear", 2}, {"pluck", 4}, {"chime", 4}, {"deep", 3}, {"vowel", 2}, {"glide", 2}, {"strike", 0}, {"crush", 3}, {"phaser", 3}, {"echo", 4}};
+                {"super", 2}, {"hollow", 2}, {"tear", 2}, {"pluck", 4}, {"chime", 4}, {"deep", 3}, {"vowel", 2}, {"glide", 2}, {"strike", 0}, {"crush", 3}, {"phaser", 3}, {"echo", 4}, {"send", 2}, {"sample", 4}};
             for (int i = 0; i < int(nodes.size()); i++) {
                 auto &n = nodes[i];
                 if (n.text.empty() && !n.id) {
@@ -476,7 +479,7 @@ struct Graph {
                     {"low", Op::klow},           {"high", Op::khigh},     {"band", Op::kband},
                     {"adsr", Op::kadsr},         {"drive", Op::kdrive},   {"note", Op::knote},
                     {"pan", Op::kpan},           {"chorus", Op::kchorus}, {"reverb", Op::kreverb},
-                    {"super", Op::ksuper}, {"hollow", Op::khollow}, {"tear", Op::ktear}, {"pluck", Op::kpluck}, {"chime", Op::kchime}, {"deep", Op::kdeep}, {"vowel", Op::kvowel}, {"glide", Op::kglide}, {"strike", Op::kstrike}, {"crush", Op::kcrush}, {"phaser", Op::kphaser}, {"echo", Op::kecho}};
+                    {"super", Op::ksuper}, {"hollow", Op::khollow}, {"tear", Op::ktear}, {"pluck", Op::kpluck}, {"chime", Op::kchime}, {"deep", Op::kdeep}, {"vowel", Op::kvowel}, {"glide", Op::kglide}, {"strike", Op::kstrike}, {"crush", Op::kcrush}, {"phaser", Op::kphaser}, {"echo", Op::kecho}, {"send", Op::ksend}, {"sample", Op::ksample}};
                 if (codes.contains(op))
                     n.code = codes.at(op);
                 int count = n.args.size();
@@ -495,6 +498,10 @@ struct Graph {
                       "E_TYPE routing");
                 for (int k = 0; k < count; k++) {
                     auto &a = child(n, k);
+                    if (op == "sample" && !k) {
+                        check(a.op == "field", "E_TYPE a sample needs the name of a sound first");
+                        continue;
+                    }
                     if (op == "geo" || (op == "anchor" && k == 2) || (op == "meter" && k == 1) ||
                         (op == "clock" && k == 1)) {
                         string fields = op == "geo"
@@ -1246,6 +1253,7 @@ struct Graph {
     }
     template <class F, class Meter> Stereo process(int fs, Project &p, F &f, Meter meter) {
         Stereo out;
+        sent = 0;
         for (int i : order) {
             auto &n = nodes[i];
             if (n.folded)
@@ -1410,6 +1418,32 @@ struct Graph {
                 }
                 n.cursor = (n.cursor + 1) % 1000000007;
                 v = x * (1 - part) + wet * part;
+            } else if (o == Op::ksample) {
+                // Plays a sound kept in the project from each strike. A name that is not there is silent.
+                auto it = p.sounds.find(child(n, 0).text);
+                if (it != p.sounds.end() && it->second.data && !it->second.data->empty()) {
+                    auto &d = *it->second.data;
+                    double len = d.size(), speed = clamp(z, -64.f, 64.f);
+                    if (y > 0 && n.clock <= 0) {
+                        float from = clamp(get(3), 0.f, 1.f);
+                        n.phase = speed < 0 && from <= 0 ? len - 1 : from * (len - 1); // Backwards starts from the end.
+                        n.cursor = 1;
+                    }
+                    if (n.cursor) {
+                        auto i = (long long)floor(n.phase);
+                        float t = float(n.phase - i);
+                        auto at = [&](long long k) { return k < 0 || k >= (long long)d.size() ? 0.f : d[size_t(k)]; };
+                        float a = at(i - 1), b = at(i), c = at(i + 1), e = at(i + 2);
+                        v = b + .5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - e + t * (3 * (b - c) + e - a)));
+                        n.phase += speed * it->second.rate / fs;
+                        if (n.phase < 0 || n.phase >= len)
+                            n.cursor = 0;
+                    }
+                }
+                n.clock = y;
+            } else if (o == Op::ksend) {
+                v = x;
+                sent += x * y;
             } else if (o == Op::kstrike)
                 v = f.gate && !f.trig; // A gap of one sample, so notes that touch each strike.
             else if (o == Op::kglide) {
@@ -1570,6 +1604,51 @@ struct Graph {
             n.prev = n.value;
         }
         return out;
+    }
+};
+// One room for the whole piece. Parts put sound in with (send), and it comes back on both sides.
+struct Room {
+    array<vector<float>, 2> line;
+    array<array<float, 6>, 2> dull{};
+    U cursor = 0;
+    int fs = 0;
+    bool wet = false;
+    void prepare(int rate) {
+        fs = rate;
+        for (int side = 0; side < 2; side++) {
+            size_t total = 0;
+            for (int k = 0; k < 9; k++)
+                total += length(k, side);
+            line[side].assign(total, 0);
+        }
+    }
+    int length(int k, int side) const { return max(2, int((Graph::rooms[k] + 23 * side) * double(fs) / 44100)); }
+    Stereo process(float in, float size) {
+        wet |= in != 0;
+        if (!wet)
+            return {};
+        float keep = .7f + .28f * clamp(size, 0.f, 1.f);
+        array<float, 2> out{};
+        for (int side = 0; side < 2; side++) {
+            float *at = line[side].data(), sum = 0;
+            for (int c = 0; c < 9; c++) {
+                int len = length(c, side);
+                float &slot = at[cursor % len], was = slot;
+                if (c < 6) {
+                    float &d = dull[side][c];
+                    d = was * .7f + d * .3f;
+                    slot = in * .03f + d * keep;
+                    sum += was;
+                } else {
+                    slot = sum + was * .5f;
+                    sum = was - sum * .5f;
+                }
+                at += len;
+            }
+            out[side] = fpclassify(sum) == FP_SUBNORMAL || !isfinite(sum) ? 0 : sum;
+        }
+        cursor++;
+        return {out[0], out[1]};
     }
 };
 } // namespace shoal

@@ -6,6 +6,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <set>
 #include <span>
@@ -280,15 +281,21 @@ struct Start {
         return g.at(x, y);
     }
 };
+// A recorded sound kept in the project, one channel.
+struct Sound {
+    int rate = 48000;
+    shared_ptr<const vector<float>> data;
+};
 struct Project : Grid {
     int bpm = 120, units = 4;
     Id seed = 1;
-    double gain = .125;
+    double gain = .125, room = .8; // Room is the size of the shared room, from 0 to 1.
     bool small = false;
     V travel;
     map<Id, Action> actions;
     map<Id, Ins> ins;
     map<Id, Start> starts;
+    map<string, Sound> sounds;
     void rebuild() {
         scan();
         for (auto &[id, z] : ins)

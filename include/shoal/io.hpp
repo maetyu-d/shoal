@@ -114,14 +114,83 @@ struct SourceError : runtime_error {
     SourceError(string location, const string &reason)
         : runtime_error(reason), pointer(std::move(location)) {}
 };
+// Sounds are stored as 16-bit numbers, low byte first, written in base64.
+inline string packSound(span<const float> data) {
+    static const char *abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    string bytes, out;
+    bytes.reserve(data.size() * 2);
+    for (float x : data) {
+        int v = int(lround(clamp(x, -1.f, 1.f) * 32767));
+        bytes += char(v & 255), bytes += char((v >> 8) & 255);
+    }
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        unsigned n = (unsigned char)bytes[i] << 16;
+        if (i + 1 < bytes.size())
+            n |= (unsigned char)bytes[i + 1] << 8;
+        if (i + 2 < bytes.size())
+            n |= (unsigned char)bytes[i + 2];
+        out += abc[n >> 18], out += abc[(n >> 12) & 63];
+        out += i + 1 < bytes.size() ? abc[(n >> 6) & 63] : '=';
+        out += i + 2 < bytes.size() ? abc[n & 63] : '=';
+    }
+    return out;
+}
+inline shared_ptr<const vector<float>> unpackSound(const string &text) {
+    // Every edit decodes the project again, so a sound already unpacked is used as it is.
+    static map<pair<size_t, size_t>, weak_ptr<const vector<float>>> seen;
+    pair<size_t, size_t> key{hash<string>{}(text), text.size()};
+    if (auto had = seen[key].lock())
+        return had;
+    check(text.size() % 4 == 0, "E_SCHEMA sound data");
+    string bytes;
+    bytes.reserve(text.size() / 4 * 3);
+    unsigned n = 0;
+    int have = 0, pad = 0;
+    for (char c : text) {
+        int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
+                : c == '+' ? 62 : c == '/' ? 63 : c == '=' ? -2 : -1;
+        check(v != -1 && (!pad || v == -2), "E_SCHEMA sound data");
+        pad += v == -2;
+        n = n << 6 | unsigned(max(v, 0));
+        if (++have == 4) {
+            bytes += char(n >> 16), bytes += char(n >> 8), bytes += char(n);
+            have = 0, n = 0;
+        }
+    }
+    check(pad <= 2 && bytes.size() >= size_t(pad), "E_SCHEMA sound data");
+    bytes.resize(bytes.size() - pad);
+    check(bytes.size() >= 2 && bytes.size() % 2 == 0, "E_SCHEMA sound data");
+    auto data = make_shared<vector<float>>(bytes.size() / 2);
+    for (size_t i = 0; i < data->size(); i++)
+        (*data)[i] = int16_t((unsigned char)bytes[2 * i] | (unsigned char)bytes[2 * i + 1] << 8) / 32767.f;
+    erase_if(seen, [](auto &s) { return s.second.expired(); });
+    seen[key] = data;
+    return data;
+}
+inline bool soundName(const string &s) {
+    return !s.empty() && s.size() <= 32 && isalpha((unsigned char)s[0]) &&
+           ranges::all_of(s, [](unsigned char c) { return isalnum(c) || c == '-' || c == '_'; });
+}
 inline Project decode(const J &j) {
     string where;
     try {
         check(!j.contains("extensions") || j.at("extensions").is_object(), "E_SCHEMA /extensions");
-        fields(j, "schema version grid settings actions instruments fish extensions");
+        fields(j, "schema version grid settings actions instruments fish extensions samples");
         where = "/version";
         check(j.at("schema") == "shoal" && num(j.at("version")) == 1, "E_SCHEMA /version");
         Project p;
+        if (j.contains("samples")) {
+            where = "/samples";
+            check(j.at("samples").is_array() && j.at("samples").size() <= 16, "E_SCHEMA up to 16 sounds");
+            for (auto &z : j.at("samples")) {
+                fields(z, "name rate data");
+                string name = z.at("name");
+                check(soundName(name) && !p.sounds.count(name), "E_SCHEMA sound name");
+                Sound s{int(num(z.at("rate"), 4000, 192000)), unpackSound(z.at("data").get_ref<const string &>())};
+                check(s.data->size() <= size_t(s.rate) * 20, "E_SCHEMA a sound may last 20 seconds");
+                p.sounds[name] = s;
+            }
+        }
         where = "/grid";
         auto &g = j.at("grid");
         fields(g, "width height wrapX wrapY cells");
@@ -136,7 +205,7 @@ inline Project decode(const J &j) {
         p.wy = g.value("wrapY", true);
         where = "/settings";
         auto s = j.value("settings", J::object());
-        fields(s, "seed bpm unitsPerQuarter masterGain arithmetic travel");
+        fields(s, "seed bpm unitsPerQuarter masterGain arithmetic travel room");
         auto prop = [&](string k, J d) { return s.contains(k) ? s.at(k) : d; };
         where = "/settings/seed";
         p.seed = num(prop("seed", 1));
@@ -148,6 +217,10 @@ inline Project decode(const J &j) {
         check(prop("masterGain", .125).is_number(), "E_SCHEMA /settings/masterGain");
         p.gain = s.value("masterGain", .125);
         check(p.gain >= 0 && p.gain <= 1);
+        where = "/settings/room";
+        check(prop("room", .8).is_number(), "E_SCHEMA /settings/room");
+        p.room = s.value("room", .8);
+        check(p.room >= 0 && p.room <= 1);
         where = "/settings/arithmetic";
         string mode = s.value("arithmetic", "checked");
         p.small = mode == "i8";
@@ -340,6 +413,8 @@ inline J canonical(J j) {
          {"seed", p.seed},
          {"arithmetic", p.small ? "i8" : "checked"},
          {"travel", J::array({p.travel.n, p.travel.d})}};
+    if (p.room != .8)
+        s["room"] = p.room;
     auto &g = j["grid"];
     g["wrapX"] = p.wx;
     g["wrapY"] = p.wy;

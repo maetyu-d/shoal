@@ -70,6 +70,14 @@ Both drum loops sit side by side inside the bass loop, so a fish crossing the ba
 
 The same start always gives the same performance.
 
+# Chopped
+
+A breakbeat kept inside the piece as a recorded sound and cut up by a loop of notes, over a sliding bass, at 180 bpm. Choose **Examples → Sounds → Chopped (Sound File)** or launch with `--chopped`.
+
+The recording is two bars, eight beats, of Lantern Reef's own break. In the inner loop a note's height, 1 to 8, chooses which beat plays, and the note's length is how long the slice lasts. Choose **Note** and drag notes up and down to re-chop it. The Break part's `speed` dial bends its pitch, and `room` sets how much goes to the shared room.
+
+To use a sound of your own, choose **File → Import Sound…**, then change `break` in the Break part's sound to the name shown in the status line.
+
 # Crosswinds
 
 Five fish cross one field of bars, each at its own angle. Choose **Examples → Crosswinds** or launch with `--crosswinds`. Every bar plays its pitch when any fish touches it, so the angle decides the melody and rhythm. One swims straight, one diagonally, and the others at `[3, 1]`, `[-1, 3]` and `[-5, 2]`. The bass takes two units per step. The field wraps, so each course returns to its start after a different time.

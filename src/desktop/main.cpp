@@ -1998,6 +1998,44 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         exporting.active = false;
         notice = exporting.error.empty() ? "Exported " + exporting.path : exporting.error;
     }
+    // Brings a WAV file into the project as a sound a part can play with (sample name ...).
+    string importSound(const filesystem::path &path) {
+        ifstream in(path, ios::binary);
+        check(bool(in), "That file could not be opened");
+        check(filesystem::file_size(path) <= 64u << 20, "That file is over 64 MB");
+        string bytes((istreambuf_iterator<char>(in)), {});
+        auto sound = readWav(bytes);
+        auto j = doc;
+        auto &list = j["samples"];
+        check(list.size() < 16, "A project holds up to 16 sounds");
+        string name;
+        for (unsigned char c : path.stem().string())
+            if (isalnum(c) || ((c == '-' || c == '_' || c == ' ') && !name.empty()))
+                name += c == ' ' ? '-' : char(tolower(c));
+        if (name.empty() || !isalpha((unsigned char)name[0]))
+            name = "s" + name;
+        name.resize(min<size_t>(name.size(), 28));
+        auto taken = [&](const string &n) { return ranges::any_of(list, [&](auto &z) { return z.at("name") == n; }); };
+        string base = name;
+        for (int k = 2; taken(name); k++)
+            name = base + to_string(k);
+        size_t most = size_t(sound.rate) * 20;
+        bool cut = sound.data->size() > most;
+        list.push_back({{"name", name}, {"rate", sound.rate}, {"data", packSound(span(*sound.data).first(min(most, sound.data->size())))}});
+        change(j);
+        notice = "Sound brought in as " + name + (cut ? ", cut to 20 seconds" : "") + "    /    Play it with (sample " + name + " (strike) 1 0)";
+        return name;
+    }
+    void askImport() {
+        chooser = make_unique<ui::FileChooser>("Import a sound", ui::File::getSpecialLocation(ui::File::userMusicDirectory), "*.wav");
+        chooser->launchAsync(ui::FileBrowserComponent::openMode | ui::FileBrowserComponent::canSelectFiles, [this](auto &fc) {
+            safe([&] {
+                if (auto f = fc.getResult(); f != ui::File{})
+                    importSound(f.getFullPathName().toStdString());
+            });
+            repaint();
+        });
+    }
     void askExport() {
         check(!exporting.active, "An export is already running");
         ask = make_unique<ui::AlertWindow>("Export audio", "Records the piece from its start to a WAV file. How many seconds?",
@@ -4105,7 +4143,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                 check(menuKey(K(key.key, ui::ModifierKeys(key.mods), 0)) == key.id, "Shortcut reaches its item");
                 check(!menuCommands.getKeyMappings()->getKeyPressesAssignedToCommand(key.id).isEmpty(), "Shortcut shows in the menu");
             }
-            check(pieces.size() == 26, "Examples in the menu");
+            check(pieces.size() == 27, "Examples in the menu");
             for (int id : pieces) {
                 openDoc(blank());
                 auto empty = doc;
@@ -4171,6 +4209,46 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             first = p.at(1, 1), last = p.at(10, 8);
             fileChoice(600);
             check(p.ins.size() == before + 1, "New part from the menu: " + notice);
+        }
+        // A sound file comes in, gets a name, plays in a part, and goes with Undo.
+        {
+            choppedDemo();
+            check(p.sounds.count("break") && p.sounds.at("break").data->size() == 64000 && mode == "Look", "Chopped opens");
+            check(p.ins.at(1).lanes.size() == 2 && doc == canonical(doc), "Chopped is stored as the app would save it");
+            Engine e(p);
+            vector<Stereo> b(48000 * 6);
+            e.render(b);
+            float peak = 0;
+            for (auto &x : b)
+                peak = max({peak, abs(x.l), abs(x.r)});
+            check(!e.failed && !e.clipped && peak > .05f && peak < .5f, "Chopped plays");
+            snap("Chopped.png");
+            auto dir = filesystem::temp_directory_path() / "shoal-import-test";
+            filesystem::create_directories(dir);
+            auto path = dir / "My Kick 1.wav";
+            {
+                Wav w;
+                vector<Stereo> tone(4800);
+                for (int i = 0; i < 4800; i++)
+                    tone[i].l = tone[i].r = .5f * sin(i * .05f);
+                w.open(path.string(), tone.size(), 48000);
+                w.write(tone);
+            }
+            auto before = doc;
+            check(importSound(path) == "my-kick-1" && p.sounds.at("my-kick-1").data->size() == 4800 && p.sounds.at("my-kick-1").rate == 48000, "Import a sound: " + notice);
+            check(abs((*p.sounds.at("my-kick-1").data)[100] - .5f * sin(100 * .05f)) < 1e-4f, "Imported sound matches");
+            check(importSound(path) == "my-kick-12" && p.sounds.size() == 3, "A second import gets its own name");
+            command("Undo"), command("Undo");
+            check(doc == before && p.sounds.size() == 1, "Undo an import");
+            filesystem::remove_all(dir);
+            bool refused = false;
+            try {
+                importSound(dir / "missing.wav");
+            } catch (...) {
+                refused = true;
+            }
+            check(refused, "A missing sound file is refused");
+            songDemo();
         }
         // The acid piece opens, shows its parts and plays.
         {
@@ -5315,6 +5393,16 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         notice = fm ? "Glass Keys    /    FM: one horn bends another. Lower Level 1 for a softer strike."
                     : "Night Tide    /    Subtractive: saws into a filter. Level 1 opens it, Level 2 sets where it closes.";
     }
+    void choppedDemo() {
+        openDoc(J::parse(BinaryData::Chopped_shoal));
+        trails = true;
+        selected = 1;
+        cell = p.ins.at(1).anchor;
+        command("Look");
+        fit();
+        refresh();
+        notice = "Chopped    /    A recorded break kept in the piece. A note's height chooses which beat plays. Choose Note and drag one.";
+    }
     void undertowDemo() {
         openDoc(J::parse(BinaryData::Undertow_shoal));
         trails = true;
@@ -5451,6 +5539,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             item(m, 3, "Save", doc != saved || file.empty());
             item(m, 4, "Save As…");
             m.addSeparator();
+            item(m, 45, "Import Sound…");
             item(m, 44, "Export Audio…");
             item(m, 12, "Export Recorded Run…");
         } else if (name == "Edit") {
@@ -5551,6 +5640,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             item(sounds, 31, "Glass Keys (FM)");
             item(sounds, 30, "Undertow");
             item(sounds, 29, "Tidal Glass");
+            item(sounds, 48, "Chopped (Sound File)");
             m.addSubMenu("Sounds", sounds);
             item(first, 41, "Spring Tide, in Rows");
             item(first, 38, "Spring Tide, Spread Out");
@@ -5802,6 +5892,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                             keepWake();
                         else if (k == 44)
                             askExport();
+                        else if (k == 45)
+                            askImport();
                         else if (k >= 600 && k < 900)
                             newPart(k == 600 ? -1 : int(next(p.ins.begin(), k - 601)->first));
                         else if (k == 41)
@@ -5812,6 +5904,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                             confirm([this] { acidDemo(); });
                         else if (k == 47)
                             confirm([this] { reefDemo(); });
+                        else if (k == 48)
+                            confirm([this] { choppedDemo(); });
                         else if (k == 39)
                             packParts();
                         else if (k == 38)
@@ -6116,7 +6210,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             s = to_string(p.w) + " " + to_string(p.h) + " " + to_string(int(p.wx)) + " " +
                 to_string(int(p.wy)) + " " + to_string(p.bpm) + " " + to_string(p.units) + " " +
                 to_string(p.gain) + " " + to_string(p.travel.n) + "/" + to_string(p.travel.d) + " " +
-                to_string(p.seed) + " " + (p.small ? "i8" : "checked");
+                to_string(p.seed) + " " + (p.small ? "i8" : "checked") + " " + to_string(p.room);
         }
         if (mode == "Act") {
             choice.addItem("Clear action", 1);
@@ -6249,6 +6343,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                 j["settings"]["travel"] = {n, d};
                 j["settings"]["seed"] = seed;
                 j["settings"]["arithmetic"] = arithmetic;
+                if (double room; in >> room) // The size of the shared room, from 0 to 1.
+                    j["settings"]["room"] = room;
             }
         } else if (mode == "Act") {
             if (choice.getSelectedId() == 1)
@@ -7528,6 +7624,8 @@ struct App : ui::JUCEApplication {
             window->editor->learn(clamp(args.substring(at + 8).getIntValue(), 1, int(Editor::lessons().size())) - 1);
         if (!test && args.contains("--acid"))
             window->editor->acidDemo();
+        if (!test && args.contains("--chopped"))
+            window->editor->choppedDemo();
         if (!test && args.contains("--reef"))
             window->editor->reefDemo();
         if (!test && (args.contains("--subtractive") || args.contains("--fm")))
