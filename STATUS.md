@@ -1,4 +1,4 @@
-# Shoal 0.3.0 • Apple silicon development build
+# Shoal 0.3.1 • Apple silicon development build
 
 The default two-block simulator passed ten minutes with zero underruns. Both the producer and simulated device received macOS deadline scheduling. Two normal-priority device controls suffered long pauses and failed. See [measurements](docs/Verification.md) and [Nest editor controls](docs/Keyboard.md).
 
@@ -157,5 +157,5 @@ docs/Language.md is a guide from one square up to whole pieces, with a chapter o
 ## 0.3.0 • Plain synthesis pieces
 Twelve pieces in everyday units: `sawtooth` (rounded at its jump), `tri`, `fm`, `note`, `adsr`, state-variable `low`, `high` and `band`, `drive`, `chorus`, `reverb` and the root piece `pan`. Note names on bars follow `note` and the new tones. Three more ready-made voices. Unit tests measure pitch, filter slopes, envelope stages, sides, reverb tail and memory. Earlier pieces render as before. No speaker check.
 
-## Unreleased • Lantern Reef
+## 0.3.1 • Lantern Reef
 A demo of nine parts and two drifting fish, with blast beats and a chopped break running at twice the tempo, that uses all twelve plain sound pieces, in the Examples menu and with `--reef`. The pad's loop is the edge of the grid and encloses the rest. The guide explains how touching notes behave with `adsr`. No speaker check.
