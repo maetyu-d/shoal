@@ -1,4 +1,4 @@
-# Shoal 0.1.8 • Apple silicon development build
+# Shoal 0.2.0 • Apple silicon development build
 
 The default two-block simulator passed ten minutes with zero underruns. Both the producer and simulated device received macOS deadline scheduling. Two normal-priority device controls suffered long pauses and failed. See [measurements](docs/Verification.md) and [Nest editor controls](docs/Keyboard.md).
 
@@ -95,52 +95,55 @@ Removing all pitch events from this build. Four independent audio-rate noise sou
 Packaged self-test passed 32 seconds at 48 kHz offline including hold, interpolation, smoothing, zero depth, independent seeds, pass boundaries and refresh. Preview exposed a misencoded plus-minus symbol. Simplified the heading.
 Final ad hoc signed app passed the offline checks again. Peaks 0.07603, 0.04490, 0.04582 and 0.04208. No speaker check. No audio recordings or event assets included.
 
-## Unreleased • More Shlisp operators
+## 0.2.0 • More Shlisp operators
 Added 27 signed Wanilla operators from pblasser/shbobo 0bb75845bf951015bbfbabb5dbc4ae91d8e1cba4: noise, grains, strings, water, sequencing, sampling, dynamics and bitwise shaping. Added Nest menus, live grain and feedback sliders, step editing for togo and ladder, and the Undertow demo.
 Release tests passed 6/6. ASan/UBSan matrix passed. Desktop and Quartet self-tests passed. The five existing demos render byte-identical to 0.1.8 over 10 seconds at 48 kHz. Undertow matches across 64, 256 and 1000 frame chunks. No speaker check, ten-minute benchmark or physical Shnth comparison.
 
-## Unreleased • Subtractive and FM
+## 0.2.0 • Subtractive and FM
 Ported 20 more SHLsp_extended a0f0c62 operators and made them the main synthesis set, with subtractive and FM starting voices and the Night Tide and Glass Keys demos. shenv retriggers from clocks, and Shlisp byte inputs accept envelope and sequence values.
 compare_fish.py matched the unmodified source engine with zero difference on 30 patches of 96,000 frames. No speaker check or ten-minute benchmark.
 
-## Unreleased • Spring Tide
+## 0.2.0 • Spring Tide
 Added a 64-bar arranged demo: twelve instruments on a 64 × 70 grid, cued by twelve timeline fish. Rendered 136 seconds at 48 kHz offline, through the loop point, with no faults or clipping, about 24% of one core. Measured notes were within 10 cents and drum onsets within 4 samples of the grid. No speaker check.
 
-## Unreleased • Moving between views
+## 0.2.0 • Moving between views
 Added a strip with Canvas, Nest, Trace and Grid setup tabs, Back and Forward, a part list and Fit. Nest, Trace and Grid moved there from the tool rail. Nest now opens the part under the cursor even when the shape is not the anchored one. Unapplied sound edits survive a change of part or view. The desktop self-test covers these paths at full and minimum window size.
 
-## Unreleased • Editing notes
+## 0.2.0 • Editing notes
 Added a Note tool for grids laid out as rows of bars. Dragging or arrow keys change pitch, length and position, and the start marker, release action and anchor follow. The rules live in `include/shoal/notes.hpp` with unit tests, including random edits read back from the saved form. The desktop self-test drags with mouse events and edits during playback. Shapes in a note row now open their own part even when two parts share a colour.
 
-## Unreleased • Resizable panels
+## 0.2.0 • Resizable panels
 The side panel, Bodies and Expression panes now have draggable dividers, title bars and frames. Sizes persist in preferences and clamp to the window. Trace and Grid setup no longer show the paint swatches. The Tidal Glass Noise window resizes from 940 x 640 up to 2600 x 1700. The desktop self-test drags each divider and checks the layout at three window sizes.
 
-## Unreleased • Fish in any direction
+## 0.2.0 • Fish in any direction
 A fish can now hold any heading from 1 to 512 cells across and down. `dir` accepts eight compass names or `[across, down]`, and the `heading` action steers during playback. The Fish tool aims by dragging. Added the Crosswinds demo. Unit tests cover 224 angles, wrapping, walls, mirrors and file round trips. Sound over 10 seconds and traces over 2 seconds match the previous engine exactly for all 13 earlier examples and fixtures. Files that use the new headings do not open in older builds. The JSON schema was updated by hand and not checked, because `jsonschema` is not installed here.
 
-## Unreleased • Sounds on the grid
+## 0.2.0 • Sounds on the grid
 Instruments can be shown and edited in grid cells through an optional `patch` position. `include/shoal/patch.hpp` derives the layout from the expression text, which stays the only source. New actions `tune` and `jump` let fish change numbers and loop. Spring Tide is now 147 x 103 with all twelve sounds on the grid. Without its three tuning fish it renders 136 seconds identically to the 64 x 70 version. The 13 other examples and fixtures match the previous engine exactly over 10 seconds of sound and 2 seconds of trace. Files that use these fields do not open in older builds. No speaker check.
 
-## Unreleased • Lanes
+## 0.2.0 • Lanes
 An instrument may own lanes: painted rows whose bar heights set numbers of its sound, read by the fish that plays its notes. Spring Tide is now 147 x 146, one band per part with notes, lanes and sound on shared rows, 15 lanes in all. With lanes left out it renders 136 seconds identically to the 64 x 70 version. Fourteen earlier pieces match the previous engine exactly over 10 seconds of sound and 2 seconds of trace. Tests cover timing, gliding, block size, live drawing, fish that paint lanes, row insertion and file round trips. The three tuning fish were replaced by lanes. The `tune` action remains. No speaker check.
 
-## Unreleased • Layered squares
+## 0.2.0 • Layered squares
 A cell can carry eight stacked values: a stated height and seven lane slots. A sound can be shown one operator per cell in the same row. `notes::pack` converts rows of bars, lane rows and sound blocks to this form and removes empty rows. Spring Tide went from 147 x 146 to 65 x 24 cells and renders 136 seconds identically. New lanes are stacked, so inserting rows was removed. Fourteen earlier pieces match the previous engine exactly. Files with stacked values do not open in older builds. No speaker check.
 
-## Unreleased • Loops
+## 0.2.0 • Loops
 Notes, stacked lanes and sounds now follow a fish round any closed loop, corners included. Stacked lanes are read from the square the fish is on. `notes::bend` turns rows that jump back into rings of the same length. The 64-bar song renders 136 seconds identically after bending. The rows and spread-out versions remain as examples.
 
-## Unreleased • One field
+## 0.2.0 • One field
 The inside of a loop is its sound. New action `play` lets a drifting fish keep a part going, set its numbers from the square it is on, and be turned by the pitch of the part's note. New action `cue` starts a loop on the beat. New fish property `drift`, and lanes may have names. Spring Tide is 54 x 40: twelve loops, their fields and five drifting fish, with no separate arrangement, clocks or waiting signals. Fourteen earlier pieces and both older versions of the song match the previous engine exactly. Unit tests cover steering, starts, values, walls, block size and files. The desktop self-test edits inside loops. No speaker check.
 
-## Unreleased • Wakes, meetings, new parts, export
+## 0.2.0 • Wakes, meetings, new parts, export
 Fish property `wake` moves lane values along a drifting fish's route, in the running grid only. The app can write them into the document. Drifting fish that meet exchange headings, and new action `meet` starts a loop after a meeting. The canvas shows playing and queued loops, the values under each fish, steering and meetings. `notes::addLoop` and File → New part make a loop, its field and its fish in a selected rectangle. File → Export audio writes a WAV from a background thread. Fourteen earlier pieces and both older versions of the song match the previous engine exactly. No speaker check.
 
-## Unreleased • A loop owns what it encloses
+## 0.2.0 • A loop owns what it encloses
 `notes::enclose` in `loops.hpp` finds each closed route and the cells inside it. The engine plays every enclosing loop when a drifting fish arrives, and holds loop fish at their start until visited, so `play` and `cue` squares are no longer needed. They remain valid. Loops nest and share a cell's seven values. Spring Tide went from 1540 action squares and 15 actions to 74 and 4, on a 44 x 40 grid with the drums nested. `addLoop` writes no actions inside and accepts a rectangle inside another loop. Pieces without drifting fish are unaffected: fourteen earlier pieces and both row versions of the song match exactly. No speaker check.
 
-## Unreleased • Projects as images
+## 0.2.0 • Projects as images
 Save writes a PNG of the grid with the project in an iTXt chunk, keyword `Shoal project`, and `load` accepts it in the app and `shoal_cli`. `png.hpp` checks the chunk's CRC. The app is the only writer, because it draws the picture. `.shoal` files are unchanged. Tests cover exact return, every truncation, damaged bytes and images without a project.
 
-## Unreleased • One notation
+## 0.2.0 • One notation
 Actions have a text form in `say.hpp`, used by Act in the editor, with instruments by name and shared actions found by content. `(dial name value low high)` in an expression is a number with a name and range. `decode` gives a matching lane that name and range, `notes::growDials` adds lanes for new dials, and `notes::setRange` writes a range back into the text. Spring Tide's 53 lanes are written as dials and render byte-identical to the version without. The JSON file form of actions is unchanged.
+
+## 0.2.0 • Editing sounds on the grid, Acid Breaks
+In Look a piece of a sound can be rewritten, changed, wrapped or removed where it sits. The side panel lists every part and what it is doing. The window is laid out on one set of columns and grid lines show over coloured squares. New demo Acid Breaks.

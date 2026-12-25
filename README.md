@@ -1,4 +1,4 @@
-# Shoal 0.1.8
+# Shoal 0.2.0
 
 See [Tidal Glass Noise](docs/Noise.md) for the four-source noise panel. Build the desktop target and launch with `--quartet` to open it.
 
