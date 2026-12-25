@@ -23,6 +23,18 @@ The same start always gives the same performance.
 
 **SpringTideRows.shoal** is the earlier, fixed 64-bar song with a row per part and a bar-by-bar arrangement above. **SpringTideBands.shoal** is that song spread out, with separate rows for notes, lanes and sounds. Both are in the File menu.
 
+# Acid Breaks
+
+Squelching acid lines over fast chopped breakbeats, at 152 bpm on a 44 x 24 field. Choose **File → Demo Acid Breaks** or launch with `--acid`.
+
+* **Two acid lines** fill the top half. Each is a loop of sixteenth notes through a resonant filter, with lanes for squelch and decay round the loop and resonance, cutoff and drive inside it. Pitch glides from note to note.
+* **Two breaks sit inside them.** A break is one sound holding a whole kit, and the height of each note chooses the drum: 1 kick, 2 snare, 3 hat, 4 kick and hat, 5 ghost snare, 6 open hat, 7 kick and snare, 8 rim. Redrawing the heights re-chops the break.
+* **A roll and a crash** sit inside too. The roll's speed lane sweeps it from sixteenths up to a buzz.
+* **A pad and bleeps** fill the lower half, for the quiet stretches.
+* **Two drifting fish** arrange it. The piece starts with pad and bleeps, the first acid line comes in after about five bars, and the breaks follow. Stop, choose **Fish** and aim a fish elsewhere for a different arrangement.
+
+The same start always gives the same performance.
+
 # Crosswinds
 
 Five fish cross one field of bars, each at its own angle. Choose **File → Demo Crosswinds** or launch with `--crosswinds`. Every bar plays its pitch when any fish touches it, so the angle decides the melody and rhythm. One swims straight, one diagonally, and the others at `[3, 1]`, `[-1, 3]` and `[-5, 2]`. The bass takes two units per step. The field wraps, so each course returns to its start after a different time.

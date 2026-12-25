@@ -857,6 +857,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         return v;
     }
     int chosen = 0; // Which of them was clicked.
+    // The piece of a sound picked on the grid in Look, or {0, -1}.
+    pair<Id, int> pickedOperator() const {
+        if (mode != "Look" || !onSound || cell < 0 || cell >= int(strandAt.size()))
+            return {0, -1};
+        auto [who, node] = operatorAt(cell);
+        return who && node >= 0 && shown.count(who) ? pair<Id, int>{who, node} : pair<Id, int>{0, -1};
+    }
     pair<Id, int> operatorAt(int i) const {
         auto v = operatorsAt(i);
         return v.empty() ? pair<Id, int>{0, -1} : pair<Id, int>{strand(i)->part, v[clamp(chosen, 0, int(v.size()) - 1)]};
@@ -1222,6 +1229,56 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         laneNotice(s, cell, h);
         return true;
     }
+    // Editing a sound where it sits on the grid: the same changes the Nest view makes, without leaving the canvas.
+    void setSound(Id part, const string &expr, const string &said) {
+        J j = doc;
+        for (auto &z : j["instruments"])
+            if (z.at("id") == part)
+                z["expr"] = expr;
+        change(j);
+        syncShown();
+        refresh();
+        notice = p.ins.at(part).name + "    " + said + "    /    Undo restores it";
+    }
+    // A different operator in the same place, keeping the inputs it already has.
+    void changeOperator(Id part, int node, const nest::Form &f) {
+        Graph g(p.ins.at(part).expr);
+        auto &old = g.nodes.at(node);
+        check((node == 0) == (f.group == "Output"), "Only the last piece of a sound sends it out");
+        string text = "(" + f.op + "@" + to_string(old.id);
+        for (size_t k = 0; k < max(f.defaults.size(), old.args.size()); k++) {
+            bool list = nest::listSize(f.op).second || f.group.starts_with("Extended") || f.group.starts_with("Shlisp");
+            if (k >= f.defaults.size() && !list)
+                break;
+            text += " " + (k < old.args.size() ? g.print(old.args[k]) : f.defaults[k]);
+        }
+        try {
+            setSound(part, nest::replace(g, node, text + ")"), old.op + " is now " + f.op);
+        } catch (exception &) { // Its inputs do not suit the new one, so it starts from that one's own.
+            setSound(part, nest::replace(g, node, nest::applyForm(g, node, f, false)), old.op + " is now " + f.op + ", with its usual inputs");
+        }
+    }
+    void wrapOperator(Id part, int node, const nest::Form &f) {
+        Graph g(p.ins.at(part).expr);
+        setSound(part, nest::replace(g, node, nest::applyForm(g, node, f, true)), g.nodes.at(node).op + " now passes through " + f.op);
+    }
+    // The input that carries the sound through an operator, or -1.
+    static int through(const Graph &g, int node) {
+        for (int a : g.nodes.at(node).args)
+            if (!g.nodes[a].op.empty() && g.nodes[a].op != "field")
+                return a;
+        return -1;
+    }
+    void removeOperator(Id part, int node) {
+        Graph g(p.ins.at(part).expr);
+        int keep = through(g, node);
+        check(node > 0 && keep >= 0, "This piece has nothing to pass on in its place");
+        setSound(part, nest::replace(g, node, g.print(keep)), g.nodes.at(node).op + " removed");
+    }
+    void rewriteOperator(Id part, int node, const string &text) {
+        Graph g(p.ins.at(part).expr);
+        setSound(part, nest::replace(g, node, text), g.nodes.at(node).op + " rewritten");
+    }
     void giveLane(Id part, int node) {
         J j = doc;
         auto c = notes::addLane(j, part, node);
@@ -1325,6 +1382,28 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             if (does.empty())
                 menu.addItem(9999, "This one has no numbers of its own", false);
             int node = op;
+            {
+                // What Nest can do to this piece, here.
+                map<string, ui::PopupMenu> change, wrap;
+                for (auto &f : nest::forms) {
+                    if ((node == 0) != (f.group == "Output"))
+                        continue;
+                    add(change[f.group], f.op, [this, who = who, node, &f] { changeOperator(who, node, f); }, true, f.op == s.graph.nodes[node].op);
+                    if (node > 0 && !f.defaults.empty())
+                        add(wrap[f.group], f.op, [this, who = who, node, &f] { wrapOperator(who, node, f); });
+                }
+                ui::PopupMenu changes, wraps;
+                for (auto &[group, sub] : change)
+                    changes.addSubMenu(group, sub);
+                for (auto &[group, sub] : wrap)
+                    wraps.addSubMenu(group, sub);
+                menu.addSeparator();
+                menu.addSubMenu("Change " + s.graph.nodes[node].op + " to", changes);
+                menu.addSubMenu("Pass it through", wraps, node > 0);
+                add(menu, "Remove " + s.graph.nodes[node].op + ", keep what feeds it", [this, who = who, node] { removeOperator(who, node); },
+                    node > 0 && through(s.graph, node) >= 0);
+                menu.addSeparator();
+            }
             add(menu, "Open in Nest", [this, who = who, node] {
                 command("Nest");
                 if (mode == "Nest" && instrument == who && validText)
@@ -2098,6 +2177,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         drawFields(g);
         for (auto &row : strands)
             drawStrand(g, row);
+        // The grid again, over the coloured squares, so every square has an edge. Names and fish stay on top.
+        drawLines(g, ink.withAlpha(sz >= 12 ? .5f : sz >= 7 ? .38f : .25f));
         drawLabels(g, true);
         drawLive(g);
         drawLabels(g, false);
@@ -3897,6 +3978,99 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             check(partRows.empty(), "Only in Look");
             command("Look");
         }
+        // A sound is edited where it sits on the grid: rewrite, change, wrap and remove a piece without leaving the canvas.
+        {
+            songDemo();
+            Id part = 5;
+            auto &row = *strandOf(part);
+            int at = -1, which = 0;
+            for (int i : row.cells) {
+                auto all = operatorsAt(i);
+                for (int k = 0; k < int(all.size()) && at < 0; k++)
+                    if (all[k] > 0 && !shown.at(part).graph.nodes[all[k]].op.empty())
+                        at = i, which = k;
+            }
+            check(at >= 0, "A sound on the grid");
+            auto original = p.ins.at(part).expr;
+            size_t lanes = p.ins.at(part).lanes.size();
+            auto find = [&](const string &op) {
+                Graph g(p.ins.at(part).expr);
+                for (int i = 1; i < int(g.nodes.size()); i++)
+                    if (g.nodes[i].op == op && through(g, i) >= 0)
+                        return i;
+                return -1;
+            };
+            int mul = find("mul");
+            check(mul > 0, "A piece to edit");
+            wrapOperator(part, mul, *nest::form("fold"));
+            check(mode == "Look" && p.ins.at(part).expr != original && find("fold") > 0 && p.ins.at(part).lanes.size() == lanes, "Wrap on the grid");
+            Engine e(p);
+            vector<Stereo> b(48000);
+            e.render(b);
+            check(!e.failed, "The wrapped sound plays");
+            changeOperator(part, find("fold"), *nest::form("clip"));
+            check(find("clip") > 0 && find("fold") < 0, "Change on the grid keeps the inputs");
+            removeOperator(part, find("clip"));
+            check(p.ins.at(part).expr == original && undo.size() == 3, "Remove puts back what fed it");
+            cell = at;
+            onSound = true;
+            chosen = which;
+            refresh();
+            auto [who, node] = pickedOperator();
+            check(who == part && entry.getText().startsWith("(") && entry.getText().toStdString() == Graph(original).print(node), "The piece shows as text in the panel");
+            auto text = entry.getText().toStdString();
+            entry.setText("(fold " + text + " 0.9)");
+            submit();
+            check(find("fold") > 0 && p.ins.at(part).lanes.size() == lanes && mode == "Look", "Rewrite on the grid");
+            command("Undo");
+            check(p.ins.at(part).expr == original, "Undo a rewrite");
+            cell = at;
+            onSound = true;
+            chosen = which;
+            refresh();
+            entry.setText("(nonsense 1)");
+            auto before = doc;
+            bool refused = false;
+            try {
+                submit();
+            } catch (exception &) {
+                refused = true;
+            }
+            check(refused && doc == before, "A mistyped piece changes nothing");
+            onSound = false;
+            refresh();
+            check(entry.getText().containsOnly("0123456789 "), "Away from a sound the box goes to a square");
+        }
+        // Every square has a visible edge, whatever is painted on it.
+        for (bool acid : {false, true}) {
+            acid ? acidDemo() : songDemo();
+            auto image = createComponentSnapshot(getLocalBounds());
+            int seen = 0, all = 0;
+            for (int y = 0; y < p.h; y++)
+                for (int x = 1; x < p.w; x++) {
+                    auto r = box(y * p.w + x);
+                    int up = r.getY() + sz / 4, side = r.getX() + sz / 4;
+                    all += 1 + (y > 0);
+                    seen += abs(image.getPixelAt(r.getX(), up).getPerceivedBrightness() - image.getPixelAt(r.getX() + 2, up).getPerceivedBrightness()) > .1f;
+                    seen += y > 0 && abs(image.getPixelAt(side, r.getY()).getPerceivedBrightness() - image.getPixelAt(side, r.getY() + 2).getPerceivedBrightness()) > .1f;
+                }
+            cout << "grid lines seen " << seen << " of " << all << endl;
+            check(seen > all * 85 / 100, "Grid lines show over coloured squares");
+        }
+        // The acid piece opens, shows its parts and plays.
+        {
+            acidDemo();
+            check(p.w == 44 && p.h == 24 && p.ins.size() == 8 && p.ins.at(1).name == "Break A" && mode == "Look", "Acid Breaks opens");
+            Engine e(p);
+            vector<Stereo> b(48000 * 20);
+            e.render(b);
+            float peak = 0;
+            for (auto &x : b)
+                peak = max({peak, abs(x.l), abs(x.r)});
+            check(!e.failed && !e.clipped && peak > .02f && peak < .5f, "Acid Breaks plays");
+            snap("Acid.png");
+            songDemo();
+        }
         // Loops inside loops: one square, two parts, and either can be edited there.
         {
             songDemo();
@@ -4913,6 +5087,16 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         refresh();
         notice = "Spring Tide    /    A loop owns what it encloses. Fish play it by swimming inside. The drums sit inside other loops.";
     }
+    void acidDemo() {
+        openDoc(J::parse(BinaryData::AcidBreaks_shoal));
+        trails = true;
+        selected = 201;
+        cell = p.ins.at(4).anchor;
+        command("Look");
+        fit();
+        refresh();
+        notice = "Acid Breaks    /    Two acid lines with chopped breaks inside them. In a break, a note's height chooses the drum.";
+    }
     void rowsDemo() {
         openDoc(J::parse(BinaryData::SpringTideRows_shoal));
         trails = true;
@@ -5012,6 +5196,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         m.addItem(43, "Keep what the fish changed", !wakeLeft.empty() || !liveValues.empty());
         m.addItem(44, "Export audio...");
         m.addItem(33, "Demo   Spring Tide");
+        m.addItem(46, "Demo   Acid Breaks");
         m.addItem(41, "Demo   Spring Tide, in rows");
         m.addItem(38, "Demo   Spring Tide, spread out");
         m.addItem(32, "Demo   Night Tide (subtractive)");
@@ -5064,6 +5249,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                             newPart(k == 600 ? -1 : int(next(p.ins.begin(), k - 601)->first));
                         else if (k == 41)
                             confirm([this] { rowsDemo(); });
+                        else if (k == 46)
+                            confirm([this] { acidDemo(); });
                         else if (k == 39)
                             packParts();
                         else if (k == 38)
@@ -5408,6 +5595,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             s = to_string(filter);
         if (mode == "Look")
             s = to_string(cell % p.w) + " " + to_string(cell / p.w) + " " + to_string(selected);
+        if (auto [who, node] = pickedOperator(); who) // The chosen piece of a sound, to edit as text.
+            s = Graph(p.ins.at(who).expr).print(node);
         entry.setText(s, false);
         resized();
         repaint();
@@ -5460,6 +5649,9 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 selected = filter;
             historyIndex = 0;
             grabKeyboardFocus();
+            return;
+        } else if (auto [who, node] = pickedOperator(); who) {
+            rewriteOperator(who, node, s);
             return;
         } else if (mode == "Look") {
             int x, y;
@@ -6207,22 +6399,23 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         buttons["Play"]->setButtonText(t.running ? "Pause" : "Play");
         repaint();
     }
+    void drawLines(ui::Graphics &g, C colour) {
+        auto whole = box(0).withSize(p.w * sz, p.h * sz);
+        auto seen = whole.getIntersection(canvas);
+        g.setColour(colour);
+        int step = sz >= 7 ? 1 : 4; // Every fourth line is enough when cells are tiny.
+        for (int x = max(0, (seen.getX() - whole.getX()) / sz / step * step); x <= p.w; x += step)
+            if (int px = whole.getX() + x * sz; px <= seen.getRight())
+                g.fillRect(px, seen.getY(), 1, seen.getHeight());
+        for (int y = max(0, (seen.getY() - whole.getY()) / sz / step * step); y <= p.h; y += step)
+            if (int py = whole.getY() + y * sz; py <= seen.getBottom())
+                g.fillRect(seen.getX(), py, seen.getWidth(), 1);
+    }
     void drawGrid(ui::Graphics &g, bool plain) {
         {
             ui::Graphics::ScopedSaveState state(g);
             g.reduceClipRegion(canvas);
-            {
-                auto whole = box(0).withSize(p.w * sz, p.h * sz);
-                auto seen = whole.getIntersection(canvas);
-                g.setColour(sz >= 7 ? line : line.withAlpha(.55f));
-                int step = sz >= 7 ? 1 : 4; // Every fourth line is enough when cells are tiny.
-                for (int x = max(0, (seen.getX() - whole.getX()) / sz / step * step); x <= p.w; x += step)
-                    if (int px = whole.getX() + x * sz; px <= seen.getRight())
-                        g.fillRect(px, seen.getY(), 1, seen.getHeight());
-                for (int y = max(0, (seen.getY() - whole.getY()) / sz / step * step); y <= p.h; y += step)
-                    if (int py = whole.getY() + y * sz; py <= seen.getBottom())
-                        g.fillRect(seen.getX(), py, seen.getWidth(), 1);
-            }
+            drawLines(g, sz >= 7 ? line : line.withAlpha(.55f));
             for (int y = max(0, (oy - 16) / sz); y < min(p.h, (oy + canvas.getHeight()) / sz + 1); y++)
                 for (int x = max(0, (ox - 16) / sz); x < min(p.w, (ox + canvas.getWidth()) / sz + 1);
                      x++) {
@@ -6521,7 +6714,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                                ? "Width Height Wrap X/Y BPM Units Gain   Travel Seed Arithmetic"
                            : mode == "Act"   ? "What the square does, such as (cue 16)"
                            : mode == "Fish"  ? "Fish ID   Instrument   Rate   Stack"
-                           : mode == "Look"  ? "Go to   column   row   fish"
+                           : mode == "Look"  ? pickedOperator().first ? "This piece of the sound. Edit it and Apply" : "Go to   column   row   fish"
                            : mode == "Glyph" ? "Glyph"
                                              : mode;
             text(label, {x, fieldTop(), inner(), 34}, 15);
@@ -6769,6 +6962,8 @@ struct App : ui::JUCEApplication {
             window->editor->crosswindsDemo();
         if (!test && args.contains("--song"))
             window->editor->songDemo();
+        if (!test && args.contains("--acid"))
+            window->editor->acidDemo();
         if (!test && (args.contains("--subtractive") || args.contains("--fm")))
             window->editor->classicDemo(args.contains("--fm"));
         if (!test && args.contains("--undertow"))

@@ -116,6 +116,17 @@ The tool column shows five tools: **Look**, **Note**, **Paint**, **Place** and *
 
 The top bar keeps File, Play, Stop, Undo, Redo and Mute. **More** holds Step once, Run to the next event, Silence everything and reset, and the side panel switch. Keyboard shortcuts are unchanged.
 
+### Editing a sound on the grid
+
+A sound's pieces sit along its part's squares, and they can be edited there without opening Nest.
+
+- **Rewrite a piece.** In **Look**, click a piece of a sound. The box at the top of the side panel shows that piece as text, such as `(xsaw 16 64 64)`. Edit it and press **Apply**. A mistyped piece is refused and nothing changes.
+- **Change it.** Right-click the piece and choose **Change … to** to swap it for another kind, keeping the inputs it already has where they suit.
+- **Pass it through something.** Right-click and choose **Pass it through** to put a filter, shaper, delay or any other piece after it.
+- **Remove it.** Right-click and choose **Remove …, keep what feeds it**.
+
+Each is one step of Undo, and works while the piece plays. Nest is still there for seeing a whole sound at once.
+
 ### The part list
 
 In **Look**, the lower part of the side panel lists every part with its colour. Click a row to go to that part. While the piece plays, a filled mark and bold name mean the part is going round now, a ring means it starts on its next bar, and a greyed name means it is waiting for a fish. The count shows how many fish are inside it. When stopped, each row shows how many steps the part's loop has. The chosen square's own details come first, so the list takes the room left below them.
