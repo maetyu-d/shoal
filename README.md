@@ -44,11 +44,12 @@ An exact installed CMake package works in place of either local override. For a 
 
 ## Guide
 
+* [The language, from the ground up](docs/Language.md)
 * [Keyboard and workflow](docs/Keyboard.md)
 * [Playback checks and reserve settings](docs/Playback.md)
 * [CLI and replay](docs/CLI.md)
 * [Architecture](docs/Architecture.md)
-* [Language and implementation contract](docs/Language.md) — supplied specification, including requirements still outstanding
+* [Specification](docs/Specification.md), the exact rules, including requirements still outstanding
 * [Schema](docs/shoal.schema.json)
 * [Verification and benchmark](docs/Verification.md)
 * [Packaging](docs/Packaging.md)

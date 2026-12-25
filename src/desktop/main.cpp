@@ -5328,7 +5328,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         kPlay = 1050, kStop, kMute, kStep, kEvent, kPanic,
         kPrior = 1060, kNext,
         kMinimise = 1070,
-        kGuide = 1080, kLessons, kSite,
+        kGuide = 1080, kLessons, kSite, kLanguage,
         kAbout = 1090, kSettings,
         kTool = 1100 // and one for each of toolMenu
     };
@@ -5538,6 +5538,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             item(m, kMinimise, "Minimise");
         } else if (name == "Help") {
             item(m, kGuide, "Shoal Guide");
+            item(m, kLanguage, "The Language, from the Ground Up");
             item(m, kLessons, "About the Examples");
             item(m, kSite, "Shoal on GitHub");
 #if !JUCE_MAC
@@ -5678,6 +5679,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                 window->setMinimised(true);
             break;
         case kGuide: web("/blob/main/docs/Keyboard.md"); break;
+        case kLanguage: web("/blob/main/docs/Language.md"); break;
         case kLessons: web("/blob/main/examples/README.md"); break;
         case kSite: web(""); break;
         case kAbout:
