@@ -622,7 +622,7 @@ A filter with plenty of ring turns hiss into wind, and a slow wave makes it gust
 (out (mul (band (noise) (add 900 (mul 600 (wave 0.3))) 0.9) (env (gate) 0.3 0.8)))
 ```
 
-Hear many of these pieces together in **Examples → Lantern Reef**.
+Hear many of these pieces together in **Examples → Lantern Reef**, and the drums, recordings and mixing pieces in **Examples → Drowned Radio**.
 
 ### Recorded sounds
 

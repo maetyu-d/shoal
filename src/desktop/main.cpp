@@ -4158,7 +4158,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                 check(menuKey(K(key.key, ui::ModifierKeys(key.mods), 0)) == key.id, "Shortcut reaches its item");
                 check(!menuCommands.getKeyMappings()->getKeyPressesAssignedToCommand(key.id).isEmpty(), "Shortcut shows in the menu");
             }
-            check(pieces.size() == 27, "Examples in the menu");
+            check(pieces.size() == 28, "Examples in the menu");
             for (int id : pieces) {
                 openDoc(blank());
                 auto empty = doc;
@@ -4303,6 +4303,29 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                 peak = max({peak, abs(x.l), abs(x.r)});
             check(!e.failed && !e.clipped && peak > .02f && peak < .5f, "Lantern Reef plays");
             snap("Reef.png");
+            songDemo();
+        }
+        // Drowned Radio opens, plays, and holds the drums, movement, grains and mixing pieces.
+        {
+            radioDemo();
+            check(p.w == 42 && p.h == 24 && p.ins.size() == 8 && p.ins.at(2).name == "Kick" && p.sounds.count("song") && mode == "Look", "Drowned Radio opens");
+            check(doc == canonical(doc), "Drowned Radio is stored as the app would save it");
+            for (auto &[id, f] : p.starts)
+                check(id > 200 || (notes::read(p, id) && notes::read(p, id)->loop()), "Drowned Radio is drawn as loops");
+            set<string> used;
+            for (auto &[id, ins] : p.ins)
+                for (auto &n : Graph(ins.expr).nodes)
+                    used.insert(n.op);
+            for (string op : {"kick", "snare", "hat", "fall", "drift", "beats", "morph", "grains", "squash", "duck", "tone", "shift", "sample", "send"})
+                check(used.count(op), "Drowned Radio uses " + op);
+            Engine e(p);
+            vector<Stereo> b(48000 * 20);
+            e.render(b);
+            float peak = 0;
+            for (auto &x : b)
+                peak = max({peak, abs(x.l), abs(x.r)});
+            check(!e.failed && !e.clipped && peak > .02f && peak < .5f, "Drowned Radio plays");
+            snap("Radio.png");
             songDemo();
         }
         // Loops inside loops: one square, two parts, and either can be edited there.
@@ -5334,6 +5357,16 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         refresh();
         notice = "Acid Breaks    /    Two acid lines with chopped breaks inside them. In a break, a note's height chooses the drum.";
     }
+    void radioDemo() {
+        openDoc(J::parse(BinaryData::DrownedRadio_shoal));
+        trails = true;
+        selected = 201;
+        cell = p.ins.at(8).anchor;
+        command("Look");
+        fit();
+        refresh();
+        notice = "Drowned Radio    /    A sung recording, frozen, stretched and chopped over a slow dub beat. Everything makes way for the kick.";
+    }
     void reefDemo() {
         openDoc(J::parse(BinaryData::LanternReef_shoal));
         trails = true;
@@ -5655,6 +5688,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             item(m, 33, "Spring Tide");
             item(m, 46, "Acid Breaks");
             item(m, 47, "Lantern Reef");
+            item(m, 49, "Drowned Radio");
             item(m, 35, "Crosswinds");
             m.addSeparator();
             item(sounds, 32, "Night Tide (Subtractive)");
@@ -5925,6 +5959,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                             confirm([this] { acidDemo(); });
                         else if (k == 47)
                             confirm([this] { reefDemo(); });
+                        else if (k == 49)
+                            confirm([this] { radioDemo(); });
                         else if (k == 48)
                             confirm([this] { choppedDemo(); });
                         else if (k == 39)
@@ -7647,6 +7683,8 @@ struct App : ui::JUCEApplication {
             window->editor->acidDemo();
         if (!test && args.contains("--chopped"))
             window->editor->choppedDemo();
+        if (!test && args.contains("--radio"))
+            window->editor->radioDemo();
         if (!test && args.contains("--reef"))
             window->editor->reefDemo();
         if (!test && (args.contains("--subtractive") || args.contains("--fm")))

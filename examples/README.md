@@ -70,6 +70,25 @@ Both drum loops sit side by side inside the bass loop, so a fish crossing the ba
 
 The same start always gives the same performance.
 
+# Drowned Radio
+
+A slow-building dub track in F minor at 120 bpm. It is made around one recording: eight sung notes, themselves made in Shoal and stored inside the piece. Choose **Examples → Drowned Radio** or launch with `--radio`.
+
+| Part | What to look at |
+| --- | --- |
+| Haze | Two `grains` pieces drifting slowly through the recording, so the song hangs in the air as a cloud. Its loop is the edge of the grid |
+| Voice | The same recording through `sample`, where a note's height chooses which sung note plays. A copy an octave down comes from `shift` |
+| Kick | `kick` through `tone`. Every note is a beat, with a few quiet ones between |
+| Kit | `hat` and `snare`, evened out by `squash`. Heights: 1 hat, 2 open hat, 3 snare, 4 snare and hat, 5 ghost snare, 6 snare and open hat |
+| Sub | A low `morph` that `duck`s under each kick |
+| Chord | Four `morph` tones cut short by `fall`, with an `echo` of three quarters of a beat set by `beats` |
+| Glass | `chime` and an octave below it, wandering between the speakers with `drift` |
+| Siren | A sliding `morph` whose shape drifts by itself |
+
+The Kit loop sits inside the Kick loop, and both sit inside the Sub loop. A fish swimming inwards brings in the bass, then the kick, then the drums, and takes them away again as it leaves. Three drifting fish arrange the piece. It opens with only the haze and the voice, and the kick drops out after about a minute before it returns.
+
+Most of the parts also put some of their sound into one shared room with `send`.
+
 # Chopped
 
 A breakbeat kept inside the piece as a recorded sound and cut up by a loop of notes, over a sliding bass, at 180 bpm. Choose **Examples → Sounds → Chopped (Sound File)** or launch with `--chopped`.
