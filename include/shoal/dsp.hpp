@@ -124,7 +124,19 @@ enum class Op : uint8_t {
     kphaser,
     kecho,
     ksend,
-    ksample
+    ksample,
+    kkick,
+    ksnare,
+    khat,
+    kfall,
+    kdrift,
+    kbeats,
+    kmorph,
+    kgrains,
+    ksquash,
+    kduck,
+    ktone,
+    kshift
 };
 struct Node {
     Op code = Op::none;
@@ -398,7 +410,8 @@ struct Graph {
                 {"xpulse", 1},
                 {"sawtooth", 1}, {"tri", 1}, {"fm", 3}, {"low", 3}, {"high", 3}, {"band", 3},
                 {"adsr", 5}, {"drive", 2}, {"note", 1}, {"pan", 2}, {"chorus", 3}, {"reverb", 3},
-                {"super", 2}, {"hollow", 2}, {"tear", 2}, {"pluck", 4}, {"chime", 4}, {"deep", 3}, {"vowel", 2}, {"glide", 2}, {"strike", 0}, {"crush", 3}, {"phaser", 3}, {"echo", 4}, {"send", 2}, {"sample", 4}};
+                {"super", 2}, {"hollow", 2}, {"tear", 2}, {"pluck", 4}, {"chime", 4}, {"deep", 3}, {"vowel", 2}, {"glide", 2}, {"strike", 0}, {"crush", 3}, {"phaser", 3}, {"echo", 4}, {"send", 2}, {"sample", 4},
+                {"kick", 4}, {"snare", 4}, {"hat", 3}, {"fall", 2}, {"drift", 1}, {"beats", 1}, {"morph", 2}, {"grains", 4}, {"squash", 2}, {"duck", 4}, {"tone", 4}, {"shift", 2}};
             for (int i = 0; i < int(nodes.size()); i++) {
                 auto &n = nodes[i];
                 if (n.text.empty() && !n.id) {
@@ -479,7 +492,8 @@ struct Graph {
                     {"low", Op::klow},           {"high", Op::khigh},     {"band", Op::kband},
                     {"adsr", Op::kadsr},         {"drive", Op::kdrive},   {"note", Op::knote},
                     {"pan", Op::kpan},           {"chorus", Op::kchorus}, {"reverb", Op::kreverb},
-                    {"super", Op::ksuper}, {"hollow", Op::khollow}, {"tear", Op::ktear}, {"pluck", Op::kpluck}, {"chime", Op::kchime}, {"deep", Op::kdeep}, {"vowel", Op::kvowel}, {"glide", Op::kglide}, {"strike", Op::kstrike}, {"crush", Op::kcrush}, {"phaser", Op::kphaser}, {"echo", Op::kecho}, {"send", Op::ksend}, {"sample", Op::ksample}};
+                    {"super", Op::ksuper}, {"hollow", Op::khollow}, {"tear", Op::ktear}, {"pluck", Op::kpluck}, {"chime", Op::kchime}, {"deep", Op::kdeep}, {"vowel", Op::kvowel}, {"glide", Op::kglide}, {"strike", Op::kstrike}, {"crush", Op::kcrush}, {"phaser", Op::kphaser}, {"echo", Op::kecho}, {"send", Op::ksend}, {"sample", Op::ksample},
+                    {"kick", Op::kkick}, {"snare", Op::ksnare}, {"hat", Op::khat}, {"fall", Op::kfall}, {"drift", Op::kdrift}, {"beats", Op::kbeats}, {"morph", Op::kmorph}, {"grains", Op::kgrains}, {"squash", Op::ksquash}, {"duck", Op::kduck}, {"tone", Op::ktone}, {"shift", Op::kshift}};
                 if (codes.contains(op))
                     n.code = codes.at(op);
                 int count = n.args.size();
@@ -498,8 +512,8 @@ struct Graph {
                       "E_TYPE routing");
                 for (int k = 0; k < count; k++) {
                     auto &a = child(n, k);
-                    if (op == "sample" && !k) {
-                        check(a.op == "field", "E_TYPE a sample needs the name of a sound first");
+                    if ((op == "sample" || op == "grains") && !k) {
+                        check(a.op == "field", "E_TYPE " + op + " needs the name of a sound first");
                         continue;
                     }
                     if (op == "geo" || (op == "anchor" && k == 2) || (op == "meter" && k == 1) ||
@@ -865,6 +879,14 @@ struct Graph {
             return 6;
         if (o == Op::kphaser)
             return 5; // Four stages and what is fed back.
+        if (o == Op::ksnare || o == Op::kdrift || o == Op::ktone)
+            return 2;
+        if (o == Op::khat)
+            return 8; // Six phases and a filter.
+        if (o == Op::kgrains)
+            return 8; // Where each grain starts, and its speed.
+        if (o == Op::kshift)
+            return size_t(.06 * fs) + 4;
         if (o == Op::kecho)
             return 2 * size_t(fs) + 4; // Two seconds.
         if (o != Op::kreverb)
@@ -1441,6 +1463,162 @@ struct Graph {
                     }
                 }
                 n.clock = y;
+            } else if (o == Op::kkick) {
+                // A low tone that falls to its pitch. Punch is how far above it starts.
+                if (x > 0 && n.clock <= 0)
+                    n.start = 1, n.phase = 0, n.cursor = 1;
+                n.clock = x;
+                if (n.start > 1e-5f) {
+                    double fallen = exp(-n.cursor++ / (.016 * fs));
+                    v = tanh(1.4 * n.start * sin(2 * numbers::pi * n.phase)) / tanh(1.4);
+                    n.phase += clamp(abs(double(y)) * (1 + 8 * clamp(get(3), 0.f, 1.f) * fallen) / fs, 0., .49);
+                    n.phase -= floor(n.phase);
+                    n.start *= exp(-6.9 / (clamp(z, .01f, 20.f) * fs));
+                } else
+                    n.start = 0;
+            } else if (o == Op::ksnare) {
+                // Two short tones for the skin, and brighter hiss for the wires.
+                if (x > 0 && n.clock <= 0)
+                    n.start = 1, n.phase = 0, n.cursor = 1;
+                n.clock = x;
+                float hiss = randomWord(n.rng) / 2147483648. - 1, &a = n.line[0], &b = n.line[1];
+                float g = 1 - exp(-2 * numbers::pi * 1800 / fs);
+                a += (hiss - a) * g;
+                b += (hiss - a - b) * g;
+                if (n.start > 1e-5f) {
+                    double t = n.cursor++ / double(fs), ring = clamp(z, .01f, 20.f), turn = 2 * numbers::pi * abs(double(y)) * t,
+                           bend = 2 * numbers::pi * abs(double(y)) * .012 * (1 - exp(-t / .012));
+                    float snap = clamp(get(3), 0.f, 1.f),
+                          skin = (.65 * sin(turn + bend) + .35 * sin(1.83 * (turn + bend))) * exp(-6.9 * t / (.7 * ring));
+                    v = tanh(1.3 * ((1 - .75 * snap) * skin + .8 * snap * n.start * (hiss - a - b)));
+                    n.start *= exp(-6.9 / (ring * fs));
+                } else
+                    n.start = 0;
+            } else if (o == Op::khat) {
+                // Six square tones that do not agree, with hiss, and everything low taken out.
+                static constexpr array<double, 6> parts{2053, 3047, 3691, 5223, 7381, 8887};
+                if (x > 0 && n.clock <= 0)
+                    n.start = 1;
+                n.clock = x;
+                float metal = clamp(z, 0.f, 1.f), ring = 0;
+                for (int k = 0; k < 6; k++) {
+                    double t = n.line[k] + parts[k] / fs;
+                    n.line[k] = t - floor(t);
+                    ring += n.line[k] < .5f ? 1 : -1;
+                }
+                float in = lerp(float(randomWord(n.rng) / 2147483648. - 1), ring / 3, metal), g = 1 - exp(-2 * numbers::pi * 6500 / fs);
+                n.line[6] += (in - n.line[6]) * g;
+                float once = in - n.line[6];
+                n.line[7] += (once - n.line[7]) * g;
+                if (n.start > 1e-5f) {
+                    v = tanh(1.6f * n.start * (once - n.line[7]));
+                    n.start *= exp(-6.9 / (clamp(y, .005f, 20.f) * fs));
+                } else
+                    n.start = 0;
+            } else if (o == Op::kfall) {
+                // Up in a thousandth of a second, then an even fade that reaches a thousandth of its level on time.
+                if (x > 0 && n.clock <= 0)
+                    n.cursor = 1;
+                n.clock = x;
+                v = n.cursor ? n.prev + 1000.f / fs : n.prev * exp(-6.9 / (clamp(y, .001f, 60.f) * fs));
+                if (v >= 1)
+                    v = 1, n.cursor = 0;
+                if (!n.cursor && v < 1e-5f)
+                    v = 0;
+            } else if (o == Op::kdrift) {
+                // Eases from one random place to the next, that many times a second.
+                float &from = n.line[0], &to = n.line[1];
+                auto place = [&] { return float(randomWord(n.rng) / 2147483648. - 1); };
+                if (!n.cursor)
+                    from = place(), to = place(), n.cursor = 1;
+                v = from + (to - from) * float(.5 - .5 * cos(numbers::pi * n.phase));
+                n.phase += clamp(abs(double(x)) / fs, 0., .49);
+                if (n.phase >= 1)
+                    n.phase -= 1, from = to, to = place();
+            } else if (o == Op::kbeats)
+                v = x * 60 / p.bpm;
+            else if (o == Op::kmorph) {
+                // Pure, soft, buzzy, hollow, all in step so that moving between them is smooth.
+                double dt = clamp(abs(double(x)) / fs, 0., .49), t = n.phase;
+                float at = clamp(y, 0.f, 3.f);
+                auto turned = [](double u) { return u - floor(u); };
+                auto shape = [&](int k) -> float {
+                    if (k == 0)
+                        return sin(2 * numbers::pi * t);
+                    if (k == 1)
+                        return 1 - 4 * abs(turned(t + .25) - .5);
+                    if (k == 2)
+                        return -smooth(t, dt);
+                    return smooth(turned(t + .5), dt) - smooth(t, dt);
+                };
+                int k = min(int(at), 2);
+                v = lerp(shape(k), shape(k + 1), at - k);
+                n.phase = turned(t + dt);
+            } else if (o == Op::kgrains) {
+                // Four overlapping pieces of a recording, each a quarter of a length after the last.
+                auto it = p.sounds.find(child(n, 0).text);
+                if (it != p.sounds.end() && it->second.data && !it->second.data->empty()) {
+                    auto &d = *it->second.data;
+                    double len = d.size(), step = double(it->second.rate) / fs, was = n.phase;
+                    float size = clamp(get(3), .01f, 1.f);
+                    if (size != n.start) { // Move each piece's beginning so that it carries on from where it is.
+                        for (int k = 0; k < 4; k++) {
+                            double u = was + k * .25;
+                            n.line[k] += (u - floor(u)) * (n.start - size) * fs * step * n.line[4 + k];
+                        }
+                        n.start = size;
+                    }
+                    double next = was + 1 / (double(n.start) * fs);
+                    for (int k = 0; k < 4; k++) {
+                        double u = was + k * .25;
+                        u -= floor(u);
+                        float &from = n.line[k], &speed = n.line[4 + k];
+                        if (u * n.start * fs < 1) { // Begin here, a little to one side so that no two are alike.
+                            double off = (randomWord(n.rng) / 2147483648. - 1) * .004 * it->second.rate;
+                            speed = clamp(y, -16.f, 16.f);
+                            from = floor(clamp(clamp(z, 0.f, 1.f) * (len - 1) + off, 0., len - 1));
+                            n.cursor |= 1 << k;
+                        }
+                        if (!(n.cursor & 1 << k))
+                            continue;
+                        double at = from + u * n.start * fs * step * speed;
+                        at -= floor(at / len) * len; // Past the end it carries on from the other end.
+                        size_t i = min(size_t(at), d.size() - 1), j = i + 1 < d.size() ? i + 1 : 0;
+                        v += lerp(d[i], d[j], float(at - i)) * float(.25 - .25 * cos(2 * numbers::pi * u));
+                    }
+                    n.phase = next - floor(next);
+                }
+            } else if (o == Op::ksquash) {
+                // Holds loud moments down and brings the rest up. Full level stays at full level.
+                float level = abs(x), limit = pow(10.f, -1.5f * clamp(y, 0.f, 1.f));
+                n.start += (level - n.start) * (1 - exp(-1 / ((level > n.start ? .003f : .12f) * fs)));
+                v = x * pow(limit / max(n.start, limit), .75f) * pow(limit, -.75f);
+            } else if (o == Op::kduck) {
+                // Makes way for another sound, and comes back.
+                float key = min(1.f, abs(y)), back = clamp(get(3), .001f, 20.f);
+                n.start += (key - n.start) * (1 - exp(-1 / ((key > n.start ? .002f : back / 4.6f) * fs)));
+                v = x * (1 - clamp(z, 0.f, 1.f) * n.start);
+            } else if (o == Op::ktone) {
+                // Splits into low, middle and high at 250 and 3000 Hz, and sets each in decibels.
+                auto gain = [&](float db) { return pow(10.f, clamp(db, -48.f, 24.f) / 20); };
+                float &bass = n.line[0], &body = n.line[1];
+                bass += (x - bass) * float(1 - exp(-2 * numbers::pi * 250 / fs));
+                body += (x - body) * float(1 - exp(-2 * numbers::pi * 3000 / fs));
+                v = bass * gain(y) + (body - bass) * gain(z) + (x - body) * gain(get(3));
+            } else if (o == Op::kshift) {
+                // Two moving copies, each heard while the other jumps back.
+                int len = n.line.size(), wide = len - 3;
+                n.line[n.cursor] = x;
+                for (int k = 0; k < 2; k++) {
+                    double u = n.phase + .5 * k;
+                    u -= floor(u);
+                    double d = 1 + u * (wide - 1);
+                    int j = (n.cursor + len - int(d)) % len;
+                    v += lerp(n.line[j], n.line[(j + len - 1) % len], float(d - int(d))) * float(.5 - .5 * cos(2 * numbers::pi * u));
+                }
+                n.cursor = (n.cursor + 1) % len;
+                n.phase += (1 - pow(2., clamp(y, -36.f, 36.f) / 12)) / (wide - 1);
+                n.phase -= floor(n.phase);
             } else if (o == Op::ksend) {
                 v = x;
                 sent += x * y;

@@ -967,7 +967,7 @@ inline vector<vector<double>> tables(const Graph &g) {
             } else if (q.op != "sequence" || !slot) {
                 bool horn = (q.op == "xhorn" || q.op == "xsaw") && !slot && literal(q.args[1]);
                 bool plain = !slot && (q.op == "wave" || q.op == "sawtooth" || q.op == "tri" || q.op == "fm" || q.op == "super" || q.op == "hollow" ||
-                                       q.op == "tear");
+                                       q.op == "tear" || q.op == "morph");
                 plain |= slot == 1 && (q.op == "pluck" || q.op == "chime");
                 if (!horn && (q.op != "xstring" || slot != 1) && !plain)
                     continue;

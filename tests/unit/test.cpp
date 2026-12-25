@@ -389,7 +389,149 @@ int main() {
             check(abs(dull[4801].l) < most(4800) * .5);
             check(loud(play("(out (echo (noise) 2 0.98 0))", 192000, test)) < 10);
         }
-        for (string bad : {"(out (pan 1 0))", "(pan (pan 1 0) 0)", "(out (low 1 2))", "(out (adsr (gate) 1 1 1))"}) {
+        // Drums, movement, recordings and mixing.
+        {
+            auto rms = [](const vector<Stereo> &b, int from, int to) {
+                double e = 0;
+                for (int i = from; i < to; i++)
+                    e += b[i].l * b[i].l;
+                return sqrt(e / (to - from));
+            };
+            auto level = [&](string expr, int from = 48000, int to = 96000) { return rms(struck(expr, to, {0}), from, to); };
+            auto db = [](double a, double b) { return 20 * log10(a / b); };
+            // Each drum sounds from its strike, dies on time, stops for good, and strikes again.
+            for (string drum : {"(kick (strike) 50 0.3 0.5)", "(snare (strike) 190 0.3 0.6)", "(hat (strike) 0.3 0.5)"}) {
+                auto b = struck("(out " + drum + ")", 72000, {0, 48000});
+                check(b[0].l == 0 && rms(b, 0, 2400) > .05 && loud(b) <= 1, drum + " sounds");
+                check(rms(b, 13400, 15400) < rms(b, 0, 2400) * .02 && rms(b, 40000, 48000) < 1e-4, drum + " dies");
+                check(rms(b, 48000, 50400) > .05, drum + " again");
+            }
+            auto kick = struck("(out (kick (strike) 50 4 1))", 72000, {0});
+            check(abs(pitch(kick, 24000, 50)) <= 6, "kick settles on its pitch");
+            auto early = [&](string punch) {
+                auto b = struck("(out (kick (strike) 50 1 " + punch + "))", 1200, {0});
+                return rising(b);
+            };
+            check(early("1") > early("0") + 1, "kick punch");
+            // More snap and more metal change the balance between tone and hiss.
+            auto change = [&](string expr) { // How much moves from one sample to the next: higher is brighter.
+                auto b = struck(expr, 4800, {0});
+                double d = 0;
+                for (int i = 1; i < 4800; i++)
+                    d += pow(b[i].l - b[i - 1].l, 2);
+                return sqrt(d / 4800) / rms(b, 0, 4800);
+            };
+            check(change("(out (snare (strike) 190 0.2 1))") > 2 * change("(out (snare (strike) 190 0.2 0))"), "snare snap");
+            check(change("(out (hat (strike) 0.2 0))") > .8 && change("(out (hat (strike) 0.2 1))") > .8, "hat has no lows");
+            // Fall reaches full in a thousandth of a second and a thousandth of that on time.
+            auto fall = struck("(out (fall (strike) 0.5))", 48000, {0, 12000});
+            check(fall[60].l > .95 && fall[24060].l > .015, "fall starts");
+            check(abs(db(fall[12000 + 24048].l, 1) + 60) < 1.5, "fall is on time");
+            // Drift is random, smooth, in range, and moves at its speed.
+            auto drift = play("(out (drift 4))", 480000, test);
+            float jump = 0, low = 1, high = -1;
+            for (size_t i = 1; i < drift.size(); i++)
+                jump = max(jump, abs(drift[i].l - drift[i - 1].l)), low = min(low, drift[i].l), high = max(high, drift[i].l);
+            check(low >= -1 && high <= 1 && high - low > 1.5 && jump <= 2 * numbers::pi / 2 * 4 / 48000 * 1.01, "drift");
+            // Beats follow the tempo.
+            auto beat = play("(out (beats 0.75))", 2, test);
+            check(abs(beat[0].l - .75f * 60 / src.bpm) < 1e-6f, "beats");
+            // Morph keeps its pitch, passes through its four shapes and stays clean up high.
+            for (string shape : {"0", "0.5", "1", "1.7", "2", "2.5", "3"}) {
+                auto b = play("(out (morph 220 " + shape + "))", 48000, test);
+                check(abs(pitch(b, 1000, 220)) <= 6 && loud(b) <= 1.01, "morph " + shape);
+            }
+            auto pure = play("(out (morph 440 0))", 4800, test), wave = play("(out (wave 440))", 4800, test);
+            for (int i = 0; i < 4800; i++)
+                check(abs(pure[i].l - wave[i].l) < 1e-5f, "morph starts pure");
+            check(level("(out (morph 440 3))") > level("(out (morph 440 0))") * 1.3, "morph ends hollow");
+            // Squash brings quiet up and leaves full level where it was.
+            string soft = "(mul 0.03 (wave 440))";
+            check(db(level("(out (squash " + soft + " 1))"), level("(out " + soft + ")")) > 18, "squash lifts");
+            check(abs(db(level("(out (squash (wave 440) 1))"), level("(out (wave 440))"))) < 3, "squash holds full");
+            check(abs(db(level("(out (squash " + soft + " 0))"), level("(out " + soft + ")"))) < .1, "squash off");
+            // Duck makes way while the other sound is there, then returns in the time given.
+            auto duck = struck("(out (duck 1 (trig) 1 0.2))", 24000, {0});
+            check(duck[0].l > .98 && duck[23000].l > .999, "one tick is too short to duck far");
+            auto held = play("(out (duck 1 (gate) 0.8 0.2))", 4800, test);
+            check(abs(held[4799].l - .2f) < .01f, "duck depth");
+            auto back = struck("(out (duck 1 (fall (strike) 0.02) 1 0.2))", 24000, {0});
+            check(back[200].l < .5 && back[12000].l > .97, "duck returns");
+            // Between two parts: a held tone dips under a kick played by fish 1, and comes back.
+            {
+                auto j = J::parse(R"J({"schema":"shoal","version":1,"settings":{"masterGain":1,"bpm":60,"unitsPerQuarter":4,"travel":[1,1]},
+                  "grid":{"width":9,"height":2,"cells":[[0,0,8,"!",0,[1]],[1,0,0," ",2],[0,1,8,"!",0,[1]],[1,1,8," ",0,[1]],[2,1,8," ",0,[1]],[3,1,8," ",0,[1]],[4,1,8," ",0,[1]]]},
+                  "actions":[{"id":2,"op":"release","args":[]}],
+                  "instruments":[{"id":1,"name":"Kick","expr":"(left (kick (strike) 50 0.4 0.5))"},
+                                 {"id":2,"name":"Bass","expr":"(right (duck (mul 0.5 (wave 440)) (mul 4 (meter 1 peak)) 1 0.2))"}],
+                  "fish":[{"id":1,"x":0,"y":0,"dir":"E","instrument":1},{"id":2,"x":0,"y":1,"dir":"E","instrument":2}]})J");
+                Engine e(decode(j));
+                vector<Stereo> b(43200);
+                e.render(b);
+                float under = 0, after = 0;
+                for (int i = 1200; i < 2400; i++)
+                    under = max(under, abs(b[i].r));
+                for (int i = 40000; i < 42000; i++)
+                    after = max(after, abs(b[i].r));
+                check(!e.failed && under < .15f && after > .45f, "duck under another part " + to_string(under) + " " + to_string(after));
+            }
+            // Tone moves its three bands by the decibels asked for, and does nothing at 0.
+            for (auto [hz, place] : map<string, int>{{"40", 0}, {"860", 1}, {"14000", 2}}) {
+                string in = "(wave " + hz + ")";
+                array<string, 3> d{"0", "0", "0"};
+                double dry = level("(out " + in + ")");
+                check(abs(db(level("(out (tone " + in + " 0 0 0))"), dry)) < .05, "tone at rest");
+                d[place] = "-12";
+                double less = db(level("(out (tone " + in + " " + d[0] + " " + d[1] + " " + d[2] + "))"), dry);
+                check(less < -6 && less > -12.5, "tone " + hz + " " + to_string(less));
+            }
+            // Shift moves pitch and not speed.
+            for (auto [steps, hz] : map<string, double>{{"12", 880}, {"7", 659.255}, {"-12", 220}, {"0", 440}}) {
+                auto b = play("(out (shift (sawtooth 440) " + steps + "))", 72000, test);
+                double near = 0, far = 0;
+                auto power = [&](double f) {
+                    double re = 0, im = 0;
+                    for (int i = 0; i < 48000; i++)
+                        re += b[20000 + i].l * cos(2 * numbers::pi * f * i / 48000), im += b[20000 + i].l * sin(2 * numbers::pi * f * i / 48000);
+                    return re * re + im * im;
+                };
+                for (double f = hz * .97; f < hz * 1.03; f++)
+                    near += power(f);
+                for (double f = hz * 1.06; f < hz * 1.3; f++)
+                    far += power(f);
+                check(near > 5 * far && loud(b) < 1.5, "shift " + steps);
+            }
+            // Grains keep a recording's pitch while its place stands still, and follow their speed.
+            vector<float> sung(48000);
+            for (int i = 0; i < 48000; i++)
+                sung[i] = i < 24000 ? .8f * sin(2 * numbers::pi * 200 * i / 24000) : 0; // Sound in the first half, silence after.
+            Project with = src;
+            with.sounds["sung"] = {24000, make_shared<vector<float>>(sung)};
+            auto cloud = [&](string expr, int frames) {
+                Graph g(expr);
+                check(Graph(g.print()).print() == g.print(), expr);
+                g.prepare(48000, 1, 1, 1);
+                vector<Stereo> out;
+                for (int i = 0; i < frames; i++)
+                    out.push_back(g.process(48000, with, test, read));
+                return out;
+            };
+            for (auto [speed, hz] : map<string, double>{{"1", 200}, {"2", 400}, {"-1", 200}}) {
+                auto b = cloud("(out (grains sung " + speed + " 0.25 0.2))", 96000);
+                double near = 0;
+                for (int i = 1; i < 96000; i++)
+                    near += b[i - 1].l <= 0 && b[i].l > 0;
+                check(abs(near / 2 - hz) < hz * .08 && rms(b, 48000, 96000) > .1 && loud(b) < 1, "grains " + speed);
+            }
+            check(rms(cloud("(out (grains sung 1 0.8 0.1))", 48000), 12000, 48000) < 1e-3, "grains place");
+            check(loud(cloud("(out (grains missing 1 0.5 0.1))", 1000)) == 0, "grains without a sound");
+            auto moved = cloud("(out (grains sung 1 0.25 (add 0.1 (mul 0.05 (wave 3)))))", 96000);
+            float step = 0;
+            for (int i = 1; i < 96000; i++)
+                step = max(step, abs(moved[i].l - moved[i - 1].l));
+            check(step < .1, "grains change length without a click");
+        }
+        for (string bad : {"(out (pan 1 0))", "(out (grains 1 1 0 0.1))", "(out (kick (strike) 50 1))", "(pan (pan 1 0) 0)", "(out (low 1 2))", "(out (adsr (gate) 1 1 1))"}) {
             bool failed = false;
             try {
                 Graph u(bad);

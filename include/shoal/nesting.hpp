@@ -87,6 +87,11 @@ inline const vector<Form> forms{
     {"Sources", "sample", {"Name", "Strike", "Speed", "Start"}, {"hit", "(strike)", "1", "0"}},
     {"Sources", "pluck", {"Strike", "Frequency", "Ring", "Bright"}, {"(strike)", "220", "2", "0.6"}},
     {"Sources", "chime", {"Strike", "Frequency", "Ring", "Metal"}, {"(strike)", "440", "1.5", "0.5"}},
+    {"Sources", "morph", {"Frequency", "Shape"}, {"220", "1"}},
+    {"Sources", "grains", {"Name", "Speed", "Place", "Length"}, {"hit", "1", "0.2", "0.12"}},
+    {"Drums", "kick", {"Strike", "Frequency", "Ring", "Punch"}, {"(strike)", "50", "0.4", "0.5"}},
+    {"Drums", "snare", {"Strike", "Frequency", "Ring", "Snap"}, {"(strike)", "190", "0.2", "0.6"}},
+    {"Drums", "hat", {"Strike", "Ring", "Metal"}, {"(strike)", "0.08", "0.5"}},
     {"Sources", "noise", {}, {}},
     {"Sources", "dust", {"Rate"}, {"1"}},
     {"Sources", "walk", {"Clock", "Step"}, {"(trig)", "0.1"}},
@@ -95,6 +100,9 @@ inline const vector<Form> forms{
     {"Control", "note", {"Key"}, {"60"}},
     {"Control", "strike", {}, {}},
     {"Control", "glide", {"Value", "Seconds"}, {"220", "0.08"}},
+    {"Control", "fall", {"Strike", "Seconds"}, {"(strike)", "0.3"}},
+    {"Control", "drift", {"Speed"}, {"0.5"}},
+    {"Control", "beats", {"Beats"}, {"0.75"}},
     {"Control", "geo", {"Property"}, {"depth"}},
     {"Control", "reg", {"Register"}, {"0"}},
     {"Control", "meter", {"Fish", "Channel"}, {"0", "rms"}},
@@ -119,6 +127,10 @@ inline const vector<Form> forms{
     {"Shape", "deep", {"Signal", "Frequency", "Ring"}, {"0", "700", "0.5"}},
     {"Shape", "vowel", {"Signal", "Mouth"}, {"0", "0"}},
     {"Shape", "crush", {"Signal", "Bits", "Rate"}, {"0", "6", "9000"}},
+    {"Shape", "squash", {"Signal", "Amount"}, {"0", "0.5"}},
+    {"Shape", "duck", {"Signal", "Key", "Amount", "Seconds"}, {"0", "(mul 4 (meter 1 peak))", "0.8", "0.2"}},
+    {"Shape", "tone", {"Signal", "Bass", "Middle", "Treble"}, {"0", "0", "0", "0"}},
+    {"Shape", "shift", {"Signal", "Steps"}, {"0", "12"}},
     {"Time", "delay", {"Signal", "Delay", "Maximum"}, {"0", "0.1", "1"}},
     {"Time", "comb", {"Signal", "Delay", "Feedback", "Maximum"}, {"0", "0.1", "0.4", "1"}},
     {"Time", "chorus", {"Signal", "Speed", "Depth"}, {"0", "0.6", "0.5"}},
@@ -143,7 +155,12 @@ inline const vector<pair<string, string>> voices{
     {"Plucked string", "(out@1 (reverb@2 (pluck@3 (strike@4) 220 2.5 0.6) 0.5 0.15))"},
     {"Mallet", "(out@1 (mul@2 (chime@3 (strike@4) 440 1.2 0.2) 0.7))"},
     {"Talking bass", "(out@1 (mul@2 (vowel@3 (tear@4 110 2.5) (mul@5 3 (adsr@6 (strike@7) 0.15 0.3 0.3 0.2))) (adsr@8 (gate@9) "
-                     "0.005 0.1 0.8 0.1)))"}};
+                     "0.005 0.1 0.8 0.1)))"},
+    {"Kick drum", "(out@1 (kick@2 (strike@3) 50 0.4 0.5))"},
+    {"Snare drum", "(out@1 (mul@2 (snare@3 (strike@4) 190 0.2 0.6) 0.8))"},
+    {"Hi-hat", "(out@1 (hat@2 (strike@3) 0.08 0.5))"},
+    {"Drifting pad", "(out@1 (reverb@2 (mul@3 (low@4 (morph@5 220 (add@6 1.5 (drift@7 0.4))) (add@8 1400 (mul@9 900 (drift@10 0.3))) "
+                     "0.3) (adsr@11 (gate@12) 0.4 0.3 0.8 1)) 0.8 0.35))"}};
 inline const Form *form(const string &name) {
     for (auto &f : forms)
         if (f.op == name)
@@ -192,9 +209,12 @@ inline bool literalOnly(const Graph &g, int i) {
     return name == "tap" || name == "feed" || name == "reg" || name == "meter" || name == "geo" ||
            name == "anchor" || slot(g, i) == "Maximum" || slot(g, i) == "Unit";
 }
-inline string applyForm(const Graph &g, int index, const Form &f, bool wrap) {
+inline bool namesSound(const string &op) { return op == "sample" || op == "grains"; }
+inline string applyForm(const Graph &g, int index, const Form &f, bool wrap, const string &sound = "hit") {
     check((index == 0) == (f.group == "Output"), "Choose output routing only at the root");
     auto args = f.defaults;
+    if (namesSound(f.op))
+        check(!wrap, "A recording has no sound going into it"), args[0] = sound;
     auto &old = g.nodes.at(index);
     if (wrap) {
         check(!args.empty() && index > 0, "Choose an input to wrap");

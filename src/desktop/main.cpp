@@ -1252,12 +1252,12 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         try {
             setSound(part, nest::replace(g, node, text + ")"), old.op + " is now " + f.op);
         } catch (exception &) { // Its inputs do not suit the new one, so it starts from that one's own.
-            setSound(part, nest::replace(g, node, nest::applyForm(g, node, f, false)), old.op + " is now " + f.op + ", with its usual inputs");
+            setSound(part, nest::replace(g, node, nest::applyForm(g, node, f, false, firstSound())), old.op + " is now " + f.op + ", with its usual inputs");
         }
     }
     void wrapOperator(Id part, int node, const nest::Form &f) {
         Graph g(p.ins.at(part).expr);
-        setSound(part, nest::replace(g, node, nest::applyForm(g, node, f, true)), g.nodes.at(node).op + " now passes through " + f.op);
+        setSound(part, nest::replace(g, node, nest::applyForm(g, node, f, true, firstSound())), g.nodes.at(node).op + " now passes through " + f.op);
     }
     // The input that carries the sound through an operator, or -1.
     static int through(const Graph &g, int node) {
@@ -1386,7 +1386,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                     if ((node == 0) != (f.group == "Output"))
                         continue;
                     add(change[f.group], f.op, [this, who = who, node, &f] { changeOperator(who, node, f); }, true, f.op == s.graph.nodes[node].op);
-                    if (node > 0 && !f.defaults.empty())
+                    if (node > 0 && !f.defaults.empty() && !nest::namesSound(f.op))
                         add(wrap[f.group], f.op, [this, who = who, node, &f] { wrapOperator(who, node, f); });
                 }
                 ui::PopupMenu changes, wraps;
@@ -2934,6 +2934,29 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         grabKeyboardFocus();
         repaint();
     }
+    // The project's recordings, for new pieces that play one.
+    string firstSound() const { return p.sounds.empty() ? "hit" : p.sounds.begin()->first; }
+    vector<string> wordsFor(const string &op) const {
+        vector<string> words;
+        if (nest::namesSound(op)) {
+            for (auto &[name, sound] : p.sounds)
+                words.push_back(name);
+            return words;
+        }
+        istringstream fields(op == "meter"   ? "mono left right peak rms"
+                             : op == "clock" ? "bpm hz ms seconds"
+                             : op == "anchor"
+                                 ? "a w h p o n"
+                                 : "a w h p o n ix iy d depth span forward lateral v");
+        for (string field; fields >> field;)
+            words.push_back(field);
+        return words;
+    }
+    static constexpr array pieceGroups{"Output", "Extended oscillators", "Extended filters",
+                                  "Extended clock and envelope", "Extended shaping", "Sources", "Drums", "Shlisp", "Shlisp grains",
+                                  "Shlisp strings", "Shlisp control", "Shlisp shape",
+                                  "Control", "Arithmetic",
+                                  "Shape", "Time"};
     void library(bool wrap) {
         check(validText && node >= 0, "Select a valid node");
         int selectedNode = node;
@@ -2954,14 +2977,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         if (nest::literalOnly(candidate, node)) {
             if (current.op == "field") {
                 auto op = candidate.nodes[nest::parent(candidate, node)].op;
-                istringstream fields(op == "meter"   ? "mono left right peak rms"
-                                     : op == "clock" ? "bpm hz ms seconds"
-                                     : op == "anchor"
-                                         ? "a w h p o n"
-                                         : "a w h p o n ix iy d depth span forward lateral v");
-                string field;
-                while (fields >> field)
-                    add(menu, field, field);
+                for (auto &word : wordsFor(op))
+                    add(menu, word, word);
+                if (nest::namesSound(op) && p.sounds.empty())
+                    menu.addItem(9999, "Bring in a sound first, with File > Import Sound", false);
             } else if (nest::slot(candidate, node) == "Node ID") {
                 for (auto [id, i] : candidate.ids)
                     if (i)
@@ -2990,17 +3009,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                     add(section, title, expr);
                 menu.addSubMenu("Voices", section);
             }
-            for (string group : {"Output", "Extended oscillators", "Extended filters",
-                                 "Extended clock and envelope", "Extended shaping", "Sources", "Shlisp", "Shlisp grains",
-                                 "Shlisp strings", "Shlisp control", "Shlisp shape",
-                                 "Control", "Arithmetic",
-                                 "Shape", "Time"}) {
+            for (string group : pieceGroups) {
                 ui::PopupMenu section;
                 for (auto &f : nest::forms)
                     if (f.group == group && ((node == 0) == (group == "Output"))) {
-                        if (wrap && (f.defaults.empty() || group == "Control" || group == "Output"))
+                        if (wrap && (f.defaults.empty() || nest::namesSound(f.op) || group == "Control" || group == "Output"))
                             continue;
-                        auto expr = nest::applyForm(candidate, node, f, wrap);
+                        auto expr = nest::applyForm(candidate, node, f, wrap, firstSound());
                         string title = f.op;
                         for (size_t k = 0; k < f.labels.size(); k++)
                             title += (k ? ", " : "    ") + f.labels[k];
@@ -3504,7 +3519,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             return n.op.empty() ? C(0xff354b58) : C(0xff845922);
         if (form->group == "Output")
             return ink;
-        if (form->group == "Sources")
+        if (form->group == "Sources" || form->group == "Drums")
             return C(0xff325dbc);
         if (form->group == "Control")
             return C(0xff9b4d1f);
@@ -4215,6 +4230,12 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             choppedDemo();
             check(p.sounds.count("break") && p.sounds.at("break").data->size() == 64000 && mode == "Look", "Chopped opens");
             check(p.ins.at(1).lanes.size() == 2 && doc == canonical(doc), "Chopped is stored as the app would save it");
+            for (auto &f : nest::forms)
+                check(ranges::any_of(pieceGroups, [&](string g) { return f.group == g; }), "Choose operator shows " + f.op);
+            check(wordsFor("sample") == vector<string>{"break"} && wordsFor("grains") == wordsFor("sample") && wordsFor("meter").size() == 5,
+                  "Names offered for a recording");
+            check(nest::applyForm(Graph(p.ins.at(1).expr), 1, *nest::form("grains"), false, firstSound()).find(" break ") != string::npos,
+                  "A new piece plays a recording that is there");
             Engine e(p);
             vector<Stereo> b(48000 * 6);
             e.render(b);
@@ -4953,7 +4974,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
               "Slider draft");
         auto *f = nest::form("clip");
         check(f != nullptr);
-        stage(nest::replace(candidate, 2, nest::applyForm(candidate, 2, *f, true)), 2);
+        stage(nest::replace(candidate, 2, nest::applyForm(candidate, 2, *f, true, firstSound())), 2);
         check(candidate.nodes.at(2).op == "clip" && candidate.nodes.at(3).op == "wave",
               "Wrapped oscillator");
         auto before = candidate.source;

@@ -424,6 +424,24 @@ These two make a whole note by themselves. Each needs something to set it off, u
 
 `(chime strike hz ring metal)` is something hit with a mallet. Metal runs from 0, a wooden bar whose knock dies at once, to 1, a metal tube that keeps ringing.
 
+### Ready-made drums
+
+Each of these is a whole drum. Like the plucks, they need a strike and ring for the time you give.
+
+```lisp
+(out (kick (strike) 50 0.4 0.5))
+```
+
+- `(kick strike hz ring punch)` is a low tone that starts high and drops. Punch, from 0 to 1, is how far it drops: 0 is a soft thud and 1 a hard knock.
+- `(snare strike hz ring snap)` mixes a drum skin with hiss. Snap runs from 0, all skin, to 1, nearly all hiss.
+- `(hat strike ring metal)` is a cymbal. A ring of 0.05 is a closed hat and 0.5 an open one. Metal runs from 0, plain hiss, to 1, a hard clang.
+
+One loop can play all three, with the note's height choosing the drum:
+
+```lisp
+(out (mul (sequence (mul (geo h) 0.015625) 0 (kick (strike) 50 0.4 0.5) (snare (strike) 190 0.2 0.6) (hat (strike) 0.08 0.5)) 0.8))
+```
+
 ### Voices and grit
 
 `(vowel sound mouth)` shapes a sound like a mouth. 0 to 4 are *ah*, *eh*, *ee*, *oh* and *oo*, and numbers between slide from one to the next. Give it a bright tone and move the mouth, and it talks:
@@ -436,6 +454,18 @@ These two make a whole note by themselves. Each needs something to set it off, u
 
 ```lisp
 (out (mul (crush (wave (add 60 (mul 200 (adsr (strike) 0 0.05 0 0.05)))) 5 7000) (adsr (strike) 0.001 0.3 0 0.3)))
+```
+
+### Moving by itself
+
+- `(fall strike seconds)` is the simplest envelope: full at the strike, then an even fade that is gone after that many seconds. Use it wherever `adsr` is more than you need.
+- `(drift speed)` wanders smoothly between -1 and 1, reaching a new random place that many times a second. Where `(wave 0.3)` always swings the same way, `drift` never quite repeats.
+- `(morph hz shape)` is a tone that changes shape. 0 is `wave`, 1 is `tri`, 2 is `sawtooth` and 3 is hollow, and numbers between are between.
+
+Together they make a tone that is never still:
+
+```lisp
+(out (mul (morph 220 (add 1.5 (mul 1.5 (drift 0.8)))) (adsr (gate) 0.05 0.2 0.8 0.4)))
 ```
 
 ### Envelopes with stages
@@ -566,6 +596,12 @@ Two more move or repeat a sound:
 (out (echo (mul (phaser (super 220 0.4) 0.3 0.9) (mul (adsr (strike) 0.005 0.12 0 0.12) 0.7)) 0.5 0.55 0.5))
 ```
 
+**Keeping time.** `(beats n)` is how many seconds that many beats last at the piece's tempo. Use it anywhere a time is wanted and it follows when you change the tempo:
+
+```lisp
+(out (echo (mul (tri 660) (fall (strike) 0.15)) (beats 0.75) 0.5 0.4))
+```
+
 **One room for everything.** A `reverb` inside a sound is a room for that part alone. To put several parts in the same room, wrap each in `send`:
 
 ```lisp
@@ -609,6 +645,32 @@ Because start can be anything, a note's height can choose which part of a record
 
 The `adsr` cuts each slice off when its note ends, so short notes make short chops. Put the speed on a dial and a lane can bend the pitch. Hear and redraw one in **Examples → Sounds → Chopped**.
 
+**Stretching a recording.** `(grains name speed place length)` plays four small overlapping pieces of a recording at a time, over and over. Place, from 0 to 1, is where in the recording they come from, and length is how long each one is in seconds. Speed changes only the pitch. Hold the place still and one moment is frozen into a steady tone. Move it slowly and the recording is stretched without changing pitch:
+
+```lisp
+(out (mul (grains hit 1 (add 0.3 (mul 0.2 (drift 0.5))) 0.15) (adsr (gate) 0.2 0.2 0.9 0.6)))
+```
+
+Unlike `sample` it never stops by itself, so wrap it in an envelope.
+
+### Balancing a mix
+
+- `(tone sound bass mid treble)` turns three parts of a sound up or down, in decibels. 0 leaves a part alone, 6 is about twice as strong and -6 about half.
+- `(squash sound amount)` evens out loud and quiet. Quiet parts come up, and full level stays where it is. Amount runs from 0 to 1.
+- `(shift sound steps)` moves a finished sound up or down by that many piano keys. 12 is an octave. It suits effects and thickening more than exact tunes, as it wobbles a little.
+
+```lisp
+(out (squash (tone (mul (mix (sawtooth 110) (shift (sawtooth 110) 12)) (mul (fall (strike) 0.6) 0.4)) 4 -3 2) 0.4))
+```
+
+**Making way.** `(duck sound key amount seconds)` turns a sound down while another one, the key, is heard, and brings it back over that many seconds. The usual use is a bass that dips under every kick. If the kick is played by fish 1, put this in the bass:
+
+```lisp
+(out (duck (mul (sawtooth 55) (adsr (gate) 0.01 0.1 0.9 0.1)) (mul 4 (meter 1 peak)) 0.8 0.2))
+```
+
+`(meter 1 peak)` is how loud fish 1 is. The 4 makes sure an ordinary level counts as full.
+
 ### The older set
 
 The x pieces are tidy versions of an older, wilder set, modelled on a small hardware synthesiser called the Shnth. Those pieces are still here, under **Choose operator → Shlisp**, and are worth exploring for strange sounds: `string`, `shzither` and `water` for plucked and struck things, `fog`, `haze` and `swamp` for clouds of grains, `togo` and `ladder` for stepping through lists, `fourses` for lopsided waves.
@@ -617,7 +679,7 @@ Their numbers run from -128 to 127 and pitches are not in Hz, so tune them by ea
 
 ### Good to know
 
-- **Very high notes can sound rough.** `pulse` and the x and older tones are simple ones and pick up a gritty edge near the top of the range. A filter tames it. `sawtooth`, `super`, `hollow`, `tear`, `tri`, `wave` and `fm` stay clean.
+- **Very high notes can sound rough.** `pulse` and the x and older tones are simple ones and pick up a gritty edge near the top of the range. A filter tames it. `sawtooth`, `super`, `hollow`, `tear`, `morph`, `tri`, `wave` and `fm` stay clean.
 - **A `reverb` or `echo` rings on after the note.** That is usually what you want, but it means a part takes a moment to fall silent.
 - **Every part of a sound runs all the time**, even a list item that is not chosen at the moment.
 - **Noise is repeatable.** A piece sounds the same each time unless you change its seed.
@@ -793,12 +855,20 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | `(pluck (strike) hz ring bright)` | A plucked string that rings for that many seconds |
 | `(chime (strike) hz ring metal)` | A struck bar, from wood at 0 to metal at 1 |
 | `(sample name strike speed start)` | Plays a recorded sound kept in the project. Start runs from 0 to 1 |
+| `(grains name speed place length)` | Four overlapping pieces of a recorded sound, taken from one place in it |
+| `(morph hz shape)` | A tone that moves from pure at 0 through soft and buzzy to hollow at 3 |
+| `(kick (strike) hz ring punch)` | A bass drum |
+| `(snare (strike) hz ring snap)` | A snare drum, from skin at 0 to hiss at 1 |
+| `(hat (strike) ring metal)` | A cymbal, from hiss at 0 to clang at 1 |
 | `(note key)` | The Hz of a piano key. 69 is 440 Hz and 60 is middle C |
 | `(noise)` | Hiss |
 | `(dust rate)` | Random clicks, about that many a second |
 | `(gate)` `(trig)` | 1 while a note is held, and one tick at its start |
 | `(strike)` | As `(gate)`, but dips at the start of each note, so notes that touch each count |
 | `(glide value seconds)` | Slides to each new value, evenly in pitch |
+| `(fall (strike) seconds)` | Full at the strike, then an even fade |
+| `(drift speed)` | Wanders smoothly between -1 and 1 |
+| `(beats n)` | How many seconds that many beats last |
 | `(env (gate) rise fall)` | A shape that rises and falls with the note, in seconds |
 | `(adsr (gate) rise fall level fade)` | Rises, falls to a held level, and fades when the note ends |
 | `(slew sound up down)` | Smooths changes, with separate times for rising and falling |
@@ -811,6 +881,10 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | `(vowel sound mouth)` | *Ah*, *eh*, *ee*, *oh*, *oo*, from 0 to 4 |
 | `(crush sound bits rate)` | Coarser: 1 to 16 bits, at that many steps a second |
 | `(drive sound push)` | Presses against a soft ceiling, for grit. Never louder than 1 |
+| `(tone sound bass mid treble)` | Turns three parts of a sound up or down, in decibels |
+| `(squash sound amount)` | Evens out loud and quiet |
+| `(duck sound key amount seconds)` | Makes way for another sound, the key |
+| `(shift sound steps)` | Moves a sound by that many piano keys |
 | `(leak sound amount)` | A simple smoother |
 | `(clip sound limit)` `(fold sound limit)` | Flattens, or folds back, anything beyond the limit |
 | `(delay sound seconds longest)` | One late copy |
