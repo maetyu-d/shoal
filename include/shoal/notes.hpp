@@ -934,7 +934,7 @@ inline vector<vector<double>> tables(const Graph &g) {
         struct Path {
             int node;
             double scale, offset;
-            bool control;
+            bool control, note = false;
         };
         vector<Path> paths{{i, 1, 0, true}};
         set<int> seen{i};
@@ -944,14 +944,18 @@ inline vector<vector<double>> tables(const Graph &g) {
             auto [lo, hi] = taps.equal_range(at.node);
             for (auto t = lo; t != hi; ++t)
                 if (seen.insert(t->second).second)
-                    paths.push_back({t->second, at.scale, at.offset, at.control});
+                    paths.push_back({t->second, at.scale, at.offset, at.control, at.note});
             auto [up, slot] = parent[at.node];
             if (up < 0)
                 continue;
             auto &q = nodes[up];
             auto to = at;
             to.node = up;
-            if (q.op == "mul" || q.op == "add") {
+            if (q.op == "note" && !at.note)
+                to.note = true;
+            else if (at.note && (q.op == "mul" || q.op == "add"))
+                continue;
+            else if (q.op == "mul" || q.op == "add") {
                 int other = q.args[1 - slot];
                 to.control = false;
                 if (literal(other) && q.op == "mul")
@@ -960,14 +964,16 @@ inline vector<vector<double>> tables(const Graph &g) {
                     to.offset += nodes[other].value;
             } else if (q.op != "sequence" || !slot) {
                 bool horn = (q.op == "xhorn" || q.op == "xsaw") && !slot && literal(q.args[1]);
-                if (!horn && (q.op != "xstring" || slot != 1) && (q.op != "wave" || slot))
+                bool plain = !slot && (q.op == "wave" || q.op == "sawtooth" || q.op == "tri" || q.op == "fm");
+                if (!horn && (q.op != "xstring" || slot != 1) && !plain)
                     continue;
                 vector<double> hz;
                 for (size_t a = 1; a < n.args.size(); a++) {
                     double raw = nodes[n.args[a]].value * at.scale + at.offset,
                            byte = abs(raw * (at.control ? 1 : 64));
                     hz.push_back(horn              ? 440 * byte / abs(nodes[q.args[1]].value)
-                                 : q.op == "wave" ? abs(raw)
+                                 : plain && at.note ? 440 * pow(2., (raw - 69) / 12)
+                                 : plain ? abs(raw)
                                                   : 55 * (byte + 1));
                 }
                 // A sub-oscillator shares the table. The higher voice names the note.

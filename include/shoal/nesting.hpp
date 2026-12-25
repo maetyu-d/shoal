@@ -12,6 +12,7 @@ inline const vector<Form> forms{
     {"Output", "left", {"Signal"}, {"0"}},
     {"Output", "right", {"Signal"}, {"0"}},
     {"Output", "stereo", {"Left", "Right"}, {"0", "0"}},
+    {"Output", "pan", {"Signal", "Side"}, {"0", "0"}},
     {"Extended oscillators", "xsaw", {"Nume", "Deno", "Mul", "Add"}, {"32", "64", "127", "0"}},
     {"Extended oscillators", "xhorn", {"Nume", "Deno", "Mul", "Add"}, {"32", "64", "127", "0"}},
     {"Extended oscillators", "xsquare", {"Inn", "Oth", "Mul", "Add"}, {"0", "0", "64", "0"}},
@@ -77,11 +78,15 @@ inline const vector<Form> forms{
     {"Shlisp shape", "modo", {"Inn", "Mod", "Mul", "Add"}, {"0", "2", "127", "0"}},
     {"Sources", "wave", {"Frequency"}, {"220"}},
     {"Sources", "pulse", {"Frequency", "Width"}, {"220", "0.5"}},
+    {"Sources", "sawtooth", {"Frequency"}, {"220"}},
+    {"Sources", "tri", {"Frequency"}, {"220"}},
+    {"Sources", "fm", {"Frequency", "Ratio", "Depth"}, {"220", "2", "1.5"}},
     {"Sources", "noise", {}, {}},
     {"Sources", "dust", {"Rate"}, {"1"}},
     {"Sources", "walk", {"Clock", "Step"}, {"(trig)", "0.1"}},
     {"Control", "gate", {}, {}},
     {"Control", "trig", {}, {}},
+    {"Control", "note", {"Key"}, {"60"}},
     {"Control", "geo", {"Property"}, {"depth"}},
     {"Control", "reg", {"Register"}, {"0"}},
     {"Control", "meter", {"Fish", "Channel"}, {"0", "rms"}},
@@ -98,14 +103,27 @@ inline const vector<Form> forms{
     {"Shape", "slew", {"Signal", "Rise", "Fall"}, {"0", "0.01", "0.1"}},
     {"Shape", "env", {"Gate", "Attack", "Release"}, {"(gate)", "0.02", "0.15"}},
     {"Shape", "res", {"Signal", "Frequency", "Radius"}, {"0", "440", "0.8"}},
+    {"Shape", "adsr", {"Gate", "Attack", "Decay", "Sustain", "Release"}, {"(gate)", "0.01", "0.2", "0.6", "0.3"}},
+    {"Shape", "low", {"Signal", "Frequency", "Ring"}, {"0", "1200", "0.3"}},
+    {"Shape", "high", {"Signal", "Frequency", "Ring"}, {"0", "300", "0"}},
+    {"Shape", "band", {"Signal", "Frequency", "Ring"}, {"0", "800", "0.5"}},
+    {"Shape", "drive", {"Signal", "Push"}, {"0", "2"}},
     {"Time", "delay", {"Signal", "Delay", "Maximum"}, {"0", "0.1", "1"}},
-    {"Time", "comb", {"Signal", "Delay", "Feedback", "Maximum"}, {"0", "0.1", "0.4", "1"}}};
+    {"Time", "comb", {"Signal", "Delay", "Feedback", "Maximum"}, {"0", "0.1", "0.4", "1"}},
+    {"Time", "chorus", {"Signal", "Speed", "Depth"}, {"0", "0.6", "0.5"}},
+    {"Time", "reverb", {"Signal", "Size", "Wet"}, {"0", "0.7", "0.3"}}};
 // Complete voices, offered at the root.
 inline const vector<pair<string, string>> voices{
     {"Subtractive voice", "(out@1 (mul@2 (xwave@3 (mix@4 (xsaw@5 16 64 64) (xsaw@6 16.1 64 64)) (shenv@7 "
                           "(gate@8) 116 8 2 60 500 1)) (env@9 (gate@10) 0.005 0.3)))"},
     {"FM voice", "(out@1 (mul@2 (xhorn@3 (xhorn@4 32 64 (shenv@5 (gate@6) 90 2 0 12 700 1) 32) 32) "
-                 "(env@7 (gate@8) 0.002 0.6)))"}};
+                 "(env@7 (gate@8) 0.002 0.6)))"},
+    {"Filtered sawtooth", "(out@1 (mul@2 (low@3 (sawtooth@4 110) (add@5 200 (mul@6 2400 (adsr@7 (gate@8) 0.005 0.25 "
+                          "0.1 0.2))) 0.6) (adsr@9 (gate@10) 0.005 0.2 0.5 0.2)))"},
+    {"Bell", "(out@1 (mul@2 (fm@3 220 3.5 (mul@4 4 (adsr@5 (gate@6) 0.001 0.4 0.1 0.4))) (adsr@7 (gate@8) 0.002 "
+             "0.6 0 0.6)))"},
+    {"Pad in a room", "(out@1 (reverb@2 (chorus@3 (mul@4 (low@5 (sawtooth@6 220) 1500 0.2) (adsr@7 (gate@8) 0.3 "
+                      "0.3 0.8 0.8)) 0.5 0.6) 0.8 0.35))"}};
 inline const Form *form(const string &name) {
     for (auto &f : forms)
         if (f.op == name)

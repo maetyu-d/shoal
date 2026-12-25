@@ -98,7 +98,19 @@ enum class Op : uint8_t {
     kxstring,
     kxtoggle,
     kxpulse,
-    kwave
+    kwave,
+    ksawtooth,
+    ktri,
+    kfm,
+    klow,
+    khigh,
+    kband,
+    kadsr,
+    kdrive,
+    knote,
+    kpan,
+    kchorus,
+    kreverb
 };
 struct Node {
     Op code = Op::none;
@@ -368,7 +380,9 @@ struct Graph {
                 {"xsalsa", 2},
                 {"xstring", 3},
                 {"xtoggle", 1},
-                {"xpulse", 1}};
+                {"xpulse", 1},
+                {"sawtooth", 1}, {"tri", 1}, {"fm", 3}, {"low", 3}, {"high", 3}, {"band", 3},
+                {"adsr", 5}, {"drive", 2}, {"note", 1}, {"pan", 2}, {"chorus", 3}, {"reverb", 3}};
             for (int i = 0; i < int(nodes.size()); i++) {
                 auto &n = nodes[i];
                 if (n.text.empty() && !n.id) {
@@ -444,7 +458,11 @@ struct Graph {
                     {"xsalsa", Op::kxsalsa},
                     {"xstring", Op::kxstring},
                     {"xtoggle", Op::kxtoggle},
-                    {"xpulse", Op::kxpulse}};
+                    {"xpulse", Op::kxpulse},
+                    {"sawtooth", Op::ksawtooth}, {"tri", Op::ktri},       {"fm", Op::kfm},
+                    {"low", Op::klow},           {"high", Op::khigh},     {"band", Op::kband},
+                    {"adsr", Op::kadsr},         {"drive", Op::kdrive},   {"note", Op::knote},
+                    {"pan", Op::kpan},           {"chorus", Op::kchorus}, {"reverb", Op::kreverb}};
                 if (codes.contains(op))
                     n.code = codes.at(op);
                 int count = n.args.size();
@@ -458,7 +476,8 @@ struct Graph {
                            : n.code >= Op::khorn && n.code < Op::kwave ? count >= arity.at(op)
                                                                        : arity.at(op) == count),
                       err);
-                check((i == root) == (op == "out" || op == "left" || op == "right" || op == "stereo"),
+                check((i == root) == (op == "out" || op == "left" || op == "right" || op == "stereo" ||
+                                       op == "pan"),
                       "E_TYPE routing");
                 for (int k = 0; k < count; k++) {
                     auto &a = child(n, k);
@@ -491,7 +510,7 @@ struct Graph {
                     check(a.op.empty() && a.value > 0 && a.value <= 10, "E_RANGE delay");
                     memory += (ceil(a.value * fs) + 2) * sizeof(float);
                 }
-                memory += wanillaState(n.code) * sizeof(float);
+                memory += (wanillaState(n.code) + plainState(n.code, fs)) * sizeof(float);
             }
             check(nodes[0].text.empty(), "E_TYPE root");
             set<int> done;
@@ -584,7 +603,7 @@ struct Graph {
                 n.rng = 1;
             if (n.op == "delay" || n.op == "comb")
                 n.line.resize(size_t(ceil(nodes[n.args.back()].value * fs)) + 2);
-            else if (auto size = wanillaState(n.code))
+            else if (auto size = wanillaState(n.code) + plainState(n.code, fs))
                 n.line.resize(size);
         }
     }
@@ -794,6 +813,22 @@ struct Graph {
                 v += audio(k + 1);
         }
         return v;
+    }
+    // Reverb lines at 44.1 kHz: six damped combs, then three all-pass stages.
+    static constexpr array<int, 9> rooms{1116, 1188, 1277, 1356, 1422, 1491, 556, 441, 341};
+    static int room(int k, int fs) { return max(2, int(rooms[k] * double(fs) / 44100)); }
+    // State for the plain filters and effects. Filters keep two values, reverb six and its lines.
+    static size_t plainState(Op o, int fs) {
+        if (o == Op::klow || o == Op::khigh || o == Op::kband)
+            return 2;
+        if (o == Op::kchorus)
+            return size_t(.04 * fs) + 2;
+        if (o != Op::kreverb)
+            return 0;
+        size_t total = 6;
+        for (int k = 0; k < 9; k++)
+            total += room(k, fs);
+        return total;
     }
     // Per-node replacement for the shared hardware slots of the larger operators.
     static size_t wanillaState(Op o) {
@@ -1183,6 +1218,11 @@ struct Graph {
             float x = get(0), y = get(1), z = get(2), v = 0;
             if (i == root) {
                 out = {o == Op::kright ? 0 : x, o == Op::kleft ? 0 : o == Op::kstereo ? y : x};
+                if (o == Op::kpan) {
+                    // Centre plays both sides in full, as (out) does.
+                    float at = clamp(y, -1.f, 1.f);
+                    out = {x * min(1.f, 1 - at), x * min(1.f, 1 + at)};
+                }
                 continue;
             }
             if (o == Op::kgate)
@@ -1257,6 +1297,87 @@ struct Graph {
             } else if (o == Op::kres) {
                 float r = clamp(z, 0.f, .9999f);
                 v = (1 - r) * x + 2 * r * cos(2 * numbers::pi * y / fs) * n.prev - r * r * n.older;
+            } else if (o == Op::ksawtooth || o == Op::ktri || o == Op::kfm) {
+                double dt = clamp(abs(double(x)) / fs, 0., .49), t = n.phase;
+                if (o == Op::ksawtooth) {
+                    // The jump is rounded over one sample each side to keep high notes clean.
+                    v = 2 * t - 1;
+                    if (dt > 0 && t < dt)
+                        v -= (2 - t / dt) * t / dt - 1;
+                    else if (dt > 0 && t > 1 - dt)
+                        v -= ((t - 1) / dt + 2) * (t - 1) / dt + 1;
+                } else if (o == Op::ktri) {
+                    double q = t + .25;
+                    v = 1 - 4 * abs(q - floor(q) - .5);
+                } else {
+                    v = sin(2 * numbers::pi * t + z * sin(2 * numbers::pi * n.start));
+                    n.start += clamp(double(x) * y / fs, -.49, .49);
+                    n.start -= floor(n.start);
+                }
+                n.phase += dt;
+                n.phase -= floor(n.phase);
+            } else if (o == Op::klow || o == Op::khigh || o == Op::kband) {
+                // State-variable filter, steady while its frequency is moved.
+                float g = tan(numbers::pi * clamp(abs(y), 10.f, .45f * fs) / fs),
+                      k = 1.41421356f * (1 - clamp(z, 0.f, .97f)), &s1 = n.line[0], &s2 = n.line[1];
+                float high = (x - (g + k) * s1 - s2) / (1 + g * (g + k)), band = g * high + s1,
+                      low = g * band + s2;
+                s1 = g * high + band;
+                s2 = g * band + low;
+                v = o == Op::klow ? low : o == Op::khigh ? high : band * k;
+            } else if (o == Op::kadsr) {
+                // Rise, fall to a held level, and fade once the note lets go.
+                bool on = x > 0;
+                auto rate = [&](float seconds) { return 1 / max(1.f, clamp(seconds, 0.f, 60.f) * fs); };
+                float hold = clamp(get(3), 0.f, 1.f);
+                if (on && n.clock <= 0)
+                    n.cursor = 1;
+                if (!on && n.clock > 0)
+                    n.cursor = 0, n.start = n.prev;
+                n.clock = x;
+                v = n.prev;
+                if (n.cursor == 1) {
+                    v += rate(y);
+                    if (v >= 1)
+                        v = 1, n.cursor = 2;
+                } else if (n.cursor == 2)
+                    v = max(hold, v - (1 - hold) * rate(z));
+                else
+                    v = max(0.f, v - n.start * rate(get(4)));
+            } else if (o == Op::kdrive)
+                v = tanh(x * max(0.f, y));
+            else if (o == Op::knote) {
+                if (!n.cursor || x != n.clock)
+                    n.start = 440 * pow(2., (clamp(x, -60.f, 180.f) - 69) / 12), n.clock = x, n.cursor = 1;
+                v = n.start;
+            } else if (o == Op::kchorus) {
+                int len = n.line.size();
+                float d = (.012f + .008f * clamp(z, 0.f, 1.f) * float(sin(2 * numbers::pi * n.phase))) * fs;
+                int j = (n.cursor + len - int(d)) % len;
+                v = .6f * (x + lerp(n.line[j], n.line[(j + len - 1) % len], d - int(d)));
+                n.line[n.cursor] = x;
+                n.cursor = (n.cursor + 1) % len;
+                n.phase += clamp(double(y) / fs, 0., .49);
+                n.phase -= floor(n.phase);
+            } else if (o == Op::kreverb) {
+                float keep = .7f + .28f * clamp(y, 0.f, 1.f), wet = 0, part = clamp(z, 0.f, 1.f);
+                float *at = n.line.data() + 6;
+                for (int c = 0; c < 9; c++) {
+                    int len = room(c, fs);
+                    float &slot = at[n.cursor % len], was = slot;
+                    if (c < 6) {
+                        float &dull = n.line[c];
+                        dull = was * .7f + dull * .3f;
+                        slot = x * .03f + dull * keep;
+                        wet += was;
+                    } else {
+                        slot = wet + was * .5f;
+                        wet = was - wet * .5f;
+                    }
+                    at += len;
+                }
+                n.cursor = (n.cursor + 1) % 1000000007;
+                v = x * (1 - part) + wet * part;
             } else if (o == Op::kdelay || o == Op::kcomb) {
                 int len = n.line.size();
                 float d = clamp(y * fs, 1.f, float(len - 2));

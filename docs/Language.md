@@ -318,7 +318,7 @@ Sound pieces come in two families, and they count differently.
 - **Plain pieces** such as `wave`, `env`, `mul`, `delay` use everyday units: Hz, seconds, and levels from 0 to 1.
 - **Pieces starting with x**, and `shenv`, come from a family of synthesiser languages that count in small whole numbers. For these, **128 means full** and 64 means half.
 
-The x pieces are the main set for making voices. Three rules cover most of them.
+Both families make complete voices and can be mixed in one sound. The plain pieces come first because they need no conversion. Then three rules cover most of the x pieces.
 
 **Pitch is a ratio.** `(xsaw 64 64)` plays 440 Hz × the first number ÷ the second. Change the first number for pitch. The second also changes the level, so leave it at 64.
 
@@ -333,6 +333,46 @@ The x pieces are the main set for making voices. Three rules cover most of them.
 | Filter number | 54 | 72 | 90 | 108 | 126 |
 | --- | --- | --- | --- | --- | --- |
 | Cuts at about | 240 Hz | 480 Hz | 960 Hz | 1.9 kHz | 3.8 kHz |
+
+### A voice in everyday units
+
+The plain family has everything a classic synthesiser voice needs: a bright tone, a filter and an envelope with four stages.
+
+```lisp
+(out (mul (low (sawtooth 110) 900 0.4) (adsr (gate) 0.01 0.15 0.6 0.3)))
+```
+
+- `(sawtooth 110)` is a bright, buzzy tone at 110 Hz. `(tri 110)` is a soft, flute-like one, and `wave` and `pulse` from chapter 3 work here too.
+- `(low sound 900 0.4)` removes what is above 900 Hz. The last number is the ring, from 0 to just under 1: it lifts the sound right at 900 Hz, which gives the filter its voice. `high` removes what is below its frequency, and `band` keeps only what is near it.
+- `(adsr (gate) 0.01 0.15 0.6 0.3)` rises in 0.01 seconds, falls for 0.15 seconds to a level of 0.6, holds there while the note lasts, and fades in 0.3 seconds once it ends.
+
+The filter's frequency can be any sound, so a second envelope can open and close it on every note:
+
+```lisp
+(out (mul (low (sawtooth 110) (add 200 (mul 2400 (adsr (gate) 0.005 0.25 0.1 0.2))) 0.6) (adsr (gate) 0.005 0.2 0.5 0.2)))
+```
+
+The filter starts at 2600 Hz and closes to 440 Hz in a quarter of a second. Make the 2400 a dial and a lane can draw how bright each note is.
+
+**Pitch by key number.** `(note 69)` is 440 Hz, and each step is one key on a piano, so 60 is middle C and 72 is the C above. A tune can then be written as keys:
+
+```lisp
+(out (mul (tri (note (sequence (mul (geo h) 0.015625) 72 60 64 67))) (adsr (gate) 0.005 0.1 0.5 0.2)))
+```
+
+Heights 1, 2 and 3 play C, E and G, and height 4 the C above. The app shows the note names on the bars, as it does for the other tones.
+
+**A bell in one piece.** `(fm hz ratio depth)` is a tone whose pitch is wobbled by a second tone, `ratio` times as fast. Depth is how hard: 0 is pure, 1 to 3 is bright, more is clangy. Whole ratios such as 2 give horn and organ sounds, and others such as 3.5 give bells.
+
+```lisp
+(out (mul (fm 220 3.5 (mul 4 (adsr (gate) 0.001 0.4 0.1 0.4))) (adsr (gate) 0.002 0.6 0 0.6)))
+```
+
+**Grit.** `(drive sound push)` presses a sound against a soft ceiling. A push of 1 barely changes it and 4 or more makes it growl. Whatever goes in, it never comes out louder than 1.
+
+```lisp
+(out (mul (mul (drive (low (sawtooth 55) 400 0.7) 4) (adsr (gate) 0.005 0.1 0.8 0.1)) 0.5))
+```
 
 ### Envelopes with stages
 
@@ -442,6 +482,29 @@ The same trick makes a sound wide. Send it to the left as it is and to the right
 (stereo (mul@2 (wave 440) (env (gate) 0.01 0.2)) (delay (tap 2) 0.012 0.05))
 ```
 
+### Thickness, room and place
+
+Three pieces finish a sound.
+
+```lisp
+(out (reverb (chorus (mul (low (sawtooth 220) 1500 0.2) (adsr (gate) 0.3 0.3 0.8 0.8)) 0.5 0.6) 0.8 0.35))
+```
+
+- `(chorus sound speed depth)` adds a copy that drifts slightly out of time, so one tone sounds like several. Speed is in Hz and depth runs from 0 to 1.
+- `(reverb sound size wet)` puts the sound in a room. Size runs from 0, a cupboard, to 1, a cathedral. Wet is how much room to mix in, from 0 for none to 1 for only the room.
+
+`pan` goes in place of `out` and puts the sound somewhere between the speakers, from -1 on the left to 1 on the right. The place can move:
+
+```lisp
+(pan (mul (tri 660) (adsr (gate) 0.005 0.1 0.3 0.2)) (wave 0.5))
+```
+
+A filter with plenty of ring turns hiss into wind, and a slow wave makes it gust:
+
+```lisp
+(out (mul (band (noise) (add 900 (mul 600 (wave 0.3))) 0.9) (env (gate) 0.3 0.8)))
+```
+
 ### The older set
 
 The x pieces are tidy versions of an older, wilder set, modelled on a small hardware synthesiser called the Shnth. Those pieces are still here, under **Choose operator → Shlisp**, and are worth exploring for strange sounds: `string`, `shzither` and `water` for plucked and struck things, `fog`, `haze` and `swamp` for clouds of grains, `togo` and `ladder` for stepping through lists, `fourses` for lopsided waves.
@@ -450,7 +513,8 @@ Their numbers run from -128 to 127 and pitches are not in Hz, so tune them by ea
 
 ### Good to know
 
-- **Very high notes sound rough.** The tones are simple ones and pick up a gritty edge near the top of the range. A filter tames it.
+- **Very high notes can sound rough.** `pulse` and the x and older tones are simple ones and pick up a gritty edge near the top of the range. A filter tames it. `sawtooth`, `tri`, `wave` and `fm` stay clean.
+- **A reverb rings on after the note**, and uses more of the computer than any other piece. One on a pad is fine. One on every part adds up.
 - **Every part of a sound runs all the time**, even a list item that is not chosen at the moment.
 - **Noise is repeatable.** A piece sounds the same each time unless you change its seed.
 - **Changing a sound while it plays** is smooth: the old version fades into the new one.
@@ -616,18 +680,27 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | --- | --- |
 | `(wave hz)` | A pure tone |
 | `(pulse hz width)` | A hollow tone. Width runs from 0 to 1 |
+| `(sawtooth hz)` `(tri hz)` | A bright, buzzy tone and a soft one |
+| `(fm hz ratio depth)` | A tone wobbled by another, ratio times as fast. More depth is brighter |
+| `(note key)` | The Hz of a piano key. 69 is 440 Hz and 60 is middle C |
 | `(noise)` | Hiss |
 | `(dust rate)` | Random clicks, about that many a second |
 | `(gate)` `(trig)` | 1 while a note is held, and one tick at its start |
 | `(env (gate) rise fall)` | A shape that rises and falls with the note, in seconds |
+| `(adsr (gate) rise fall level fade)` | Rises, falls to a held level, and fades when the note ends |
 | `(slew sound up down)` | Smooths changes, with separate times for rising and falling |
 | `(hold value (trig))` | Keeps the value it had at the tick |
 | `(walk clock step)` | A value that wanders by a random amount at each tick |
 | `(res sound hz amount)` | Rings at one pitch. Amount runs from 0 to just under 1 |
+| `(low sound hz ring)` `(high sound hz ring)` | Remove what is above, or below, a frequency. Ring runs from 0 to just under 1 |
+| `(band sound hz ring)` | Keeps only what is near a frequency |
+| `(drive sound push)` | Presses against a soft ceiling, for grit. Never louder than 1 |
 | `(leak sound amount)` | A simple smoother |
 | `(clip sound limit)` `(fold sound limit)` | Flattens, or folds back, anything beyond the limit |
 | `(delay sound seconds longest)` | One late copy |
 | `(comb sound seconds feedback longest)` | Repeating echoes |
+| `(chorus sound speed depth)` | Adds a drifting copy, to thicken |
+| `(reverb sound size wet)` | A room. Size and wet run from 0 to 1 |
 | `(mul a b)` `(add a b)` `(sub a b)` `(div a b)` | Arithmetic |
 | `(mix a b ...)` | Adds up to 16 things |
 
@@ -651,6 +724,7 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | `(out sound)` | Both speakers |
 | `(left sound)` `(right sound)` | One speaker |
 | `(stereo left right)` | A different sound to each |
+| `(pan sound place)` | Anywhere between, from -1 on the left to 1 on the right |
 
 **The x pieces.** 128 means full. Extra numbers multiply, then add.
 
