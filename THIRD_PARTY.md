@@ -1,6 +1,6 @@
 # Dependencies
 
-* [JUCE 8.0.12](https://github.com/juce-framework/JUCE/tree/29396c22c93392d6738e021b83196283d6e4d850), revision 29396c22c93392d6738e021b83196283d6e4d850. See [the framework notice](docs/licenses/JUCE.md) for AGPLv3 and commercial licensing options, including third-party code. No commercial license or distribution authorization is asserted.
+* [JUCE 8.0.12](https://github.com/juce-framework/JUCE/tree/29396c22c93392d6738e021b83196283d6e4d850), revision 29396c22c93392d6738e021b83196283d6e4d850. See [the framework notice](docs/licenses/JUCE.md) for AGPLv3 and commercial licensing options, including third-party code. Shoal uses JUCE under AGPLv3, and is itself released under the [AGPLv3](LICENSE).
 * [nlohmann/json v3.11.3](https://github.com/nlohmann/json/tree/9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03), revision 9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03. Retain the [MIT notice](docs/licenses/nlohmann-json.MIT).
 
 Local dependencies were checked out at these exact tag revisions. Both pins are opt-in CMake downloads. 

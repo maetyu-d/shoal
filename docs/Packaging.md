@@ -12,7 +12,7 @@ package/Shoal.app/Contents/MacOS/Shoal --self-test
 ditto -c -k --keepParent package/Shoal.app package/Shoal-macOS.zip
 ```
 
-The self-test opens an application window, runs editor checks, then quits. An interactive user session is required. Intel and universal builds require their own test runs. A public distribution needs an appropriate JUCE license and distribution signing workflow.
+The self-test opens an application window, runs editor checks, then quits. An interactive user session is required. Intel and universal builds require their own test runs. Shoal is distributed under AGPLv3, which is also the JUCE license it uses, so a package must include LICENSE, THIRD_PARTY.md and docs/licenses, and its source must be available at the matching tag.
 
 ## Windows x64
 

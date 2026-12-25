@@ -53,6 +53,10 @@ An exact installed CMake package works in place of either local override. For a 
 * [Milestones, known gaps and release status](STATUS.md)
 * [Dependencies and license notices](THIRD_PARTY.md)
 
+## License
+
+Copyright (C) 2026 maetyu-d. Shoal is free software under the [GNU Affero General Public License, version 3](LICENSE). It comes with no warranty. Code adapted from other projects keeps its own notices, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+
 ## Crosscurrent
 
 Choose File → Demo Crosscurrent or launch the desktop app with --demo. Press Space to play. The [editable demo](examples/Crosscurrent.shoal) shows one fish controlling another through a signal meter. See the [walkthrough](examples/README.md).

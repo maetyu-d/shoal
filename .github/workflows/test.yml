@@ -27,6 +27,7 @@ jobs:
           path: |
             build/Shoal_artefacts/Release/Shoal.exe
             build/Release/shoal_cli.exe
+            LICENSE
             THIRD_PARTY.md
             docs/licenses/
           if-no-files-found: error
