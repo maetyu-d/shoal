@@ -4563,13 +4563,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         };
         auto snap = [&](const char *name) {
             timerCallback();
+            auto drawn = createComponentSnapshot(getLocalBounds()); // Later checks rely on what drawing works out.
             if (!ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
                 return;
             ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile(name));
             out.setPosition(0);
             out.truncate();
-            check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()),
-                                                          out));
+            check(ui::PNGImageFormat().writeImageToStream(drawn, out));
         };
         bandsDemo();
         // A later bass note, not the anchored one, and the bass row of the timeline.
@@ -4863,32 +4863,35 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         loopSmoke(
             [&](const string &name) {
                 timerCallback();
+                auto drawn = createComponentSnapshot(getLocalBounds());
                 if (!ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
                     return;
                 ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile(S(name)));
                 out.setPosition(0);
                 out.truncate();
-                check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()), out));
+                check(ui::PNGImageFormat().writeImageToStream(drawn, out));
             });
         packSmoke(
             [&](const char *name) {
                 timerCallback();
+                auto drawn = createComponentSnapshot(getLocalBounds());
                 if (!ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
                     return;
                 ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile(name));
                 out.setPosition(0);
                 out.truncate();
-                check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()), out));
+                check(ui::PNGImageFormat().writeImageToStream(drawn, out));
             });
         soundSmoke(
             [&](const char *name) {
                 timerCallback();
+                auto drawn = createComponentSnapshot(getLocalBounds());
                 if (!ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
                     return;
                 ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile(name));
                 out.setPosition(0);
                 out.truncate();
-                check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()), out));
+                check(ui::PNGImageFormat().writeImageToStream(drawn, out));
             });
         aimSmoke();
         for (bool fm : {false, true}) {
