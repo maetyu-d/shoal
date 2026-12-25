@@ -1,4 +1,4 @@
-# Shoal 0.3.1 • Apple silicon development build
+# Shoal 0.4.0 • Apple silicon development build
 
 The default two-block simulator passed ten minutes with zero underruns. Both the producer and simulated device received macOS deadline scheduling. Two normal-priority device controls suffered long pauses and failed. See [measurements](docs/Verification.md) and [Nest editor controls](docs/Keyboard.md).
 
@@ -160,8 +160,8 @@ Twelve pieces in everyday units: `sawtooth` (rounded at its jump), `tri`, `fm`, 
 ## 0.3.1 • Lantern Reef
 A demo of nine parts and two drifting fish, with blast beats and a chopped break running at twice the tempo, that uses all twelve plain sound pieces, in the Examples menu and with `--reef`. The pad's loop is the edge of the grid and encloses the rest. The guide explains how touching notes behave with `adsr`. No speaker check.
 
-## Unreleased • More plain synthesis pieces
+## 0.4.0 • More plain synthesis pieces
 Twelve more: `super`, `hollow` and `tear` tones, `pluck` and `chime`, a four-stage `deep` filter, `vowel`, `glide`, `strike`, `crush`, `phaser` and `echo`, with four more ready-made voices. Note names follow the new tones and `glide`. Unit tests measure pitch to 6 cents, ring times, filter slope, vowels, glide and echo times. Each costs under 1% of a core. Earlier pieces are unchanged. No speaker check.
 
-## Unreleased • Shared room, limiter, recorded sounds
+## 0.4.0 • Shared room, limiter, recorded sounds
 `(send sound amount)` feeds one stereo room owned by the engine, sized by `settings.room` (default 0.8, written only when changed). The output is limited at full level with a 20 ms hold and 200 ms release, in place of clipping. `clipped` still counts samples over full level before the limiter. Projects hold up to 16 mono sounds of 20 seconds under `samples`, as base64 16-bit, shared between copies of a project. `(sample name strike speed start)` plays one with four-point interpolation. `readWav` reads 8 to 32-bit and float WAV. File → Import Sound… and Examples → Sounds → Chopped. Projects that use neither render as before: all 21 earlier examples match 0.3.1 exactly. No speaker check. Versions before this cannot open a file with `samples` or `room`.
