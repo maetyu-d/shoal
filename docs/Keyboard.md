@@ -116,6 +116,10 @@ The tool column shows five tools: **Look**, **Note**, **Paint**, **Place** and *
 
 The top bar keeps File, Play, Stop, Undo, Redo and Mute. **More** holds Step once, Run to the next event, Silence everything and reset, and the side panel switch. Keyboard shortcuts are unchanged.
 
+### The part list
+
+In **Look**, the lower part of the side panel lists every part with its colour. Click a row to go to that part. While the piece plays, a filled mark and bold name mean the part is going round now, a ring means it starts on its next bar, and a greyed name means it is waiting for a fish. The count shows how many fish are inside it. When stopped, each row shows how many steps the part's loop has. The chosen square's own details come first, so the list takes the room left below them.
+
 ### Layout
 
 The window is laid out on columns 48 wide. Every top button is two columns, tools and arrows are one, and the side panel is a whole number of columns that the part chooser above it spans exactly. File, Undo and Redo sit on the left, Play, Stop and Mute in the middle of the window, and More on the right. A piece smaller than the canvas sits in its middle. Dragging the side panel's edge moves it one column at a time.

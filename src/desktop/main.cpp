@@ -1402,7 +1402,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         Strand none;
         auto &row = inside ? none : *strand(cell);
         auto &z = p.ins.at(part);
-        int at = place(cell), bottom = side.getBottom() - 8;
+        int at = place(cell), bottom = panelBottom() - 8;
         string head = inside ? "Inside " + z.name : z.name + (row.loop ? at ? "   step " + to_string(at) + " of " + to_string(row.cells.size() - 1) : "   starts here"
                                          : "   step " + to_string(at + 1));
         text(head, {x, y, inner(), 24}, 18, ink, 1);
@@ -1496,10 +1496,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                     }
             }
         }
-        if (y + 36 < bottom)
+        if (y + 36 < bottom) {
             text(inside ? "Drag a value up or down. Drag across the squares to spread it. Right-click for more."
                         : "Drag a value up or down. Drag along the squares to draw the highlighted lane. Right-click for more.",
                  {x, y + 4, inner(), 50}, 13, teal, 3);
+            y += 54;
+        }
+        contentNeed = min(y, bottom);
     }
     void drawStrand(ui::Graphics &g, const Strand &row) {
         auto clip = g.getClipBounds();
@@ -1948,6 +1951,86 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             });
             repaint();
         }));
+    }
+    // The lower part of the side panel in Look: every part, what it is doing now, and a click to go to it.
+    vector<pair<R, Id>> partRows;
+    int partRowCount() const {
+        if (!panel || mode != "Look" || p.ins.empty())
+            return 0;
+        // What the chosen square shows comes first. The list takes the room left below it.
+        int rows = min(int(p.ins.size()), (side.getBottom() - 12 - 26 - (contentNeed + 14)) / 20);
+        return rows < 3 ? 0 : rows;
+    }
+    int contentNeed = 0; // How far down the panel this square's own details reach.
+    int partListTop() const { return side.getBottom() - 12 - partRowCount() * 20 - 26; }
+    // Where the rest of the panel must stop.
+    int panelBottom() const { return side.getBottom(); }
+    void drawPartList(ui::Graphics &g) {
+        partRows.clear();
+        int rows = partRowCount();
+        if (!rows)
+            return;
+        vector<Id> ids;
+        for (auto &[id, z] : p.ins)
+            ids.push_back(id);
+        Id current = currentPart();
+        int at = int(ranges::find(ids, current) - ids.begin()), first = clamp(at - rows / 2, 0, int(ids.size()) - rows);
+        int x = side.getX() + 16, y = partListTop(), w = inner();
+        bool live = !moving.empty();
+        g.setColour(line);
+        g.fillRect(x, y, w, 1);
+        g.setColour(teal);
+        g.setFont(ui::FontOptions(12.f));
+        g.drawText(S("PARTS") + (int(ids.size()) > rows ? "   " + S(first + 1) + " to " + S(first + rows) + " of " + S(int(ids.size())) : S()), R(x, y + 4, w, 20),
+                   ui::Justification::centredLeft);
+        g.drawText(live ? "now" : "length", R(x, y + 4, w, 20), ui::Justification::centredRight);
+        y += 26;
+        for (int k = first; k < first + rows; k++, y += 20) {
+            Id id = ids[k];
+            auto &z = p.ins.at(id);
+            R row(x, y, w, 18);
+            partRows.push_back({row, id});
+            bool on = playing.count(id), soon = queued.count(id);
+            g.setColour(id == current ? C(0xffdcefe8) : C(0xfff3f6f4));
+            g.fillRect(row);
+            int paint = z.anchor >= 0 ? p.c[z.anchor].p : 0;
+            C tint = paint >= 2 ? C(0xff000000 | rgb(paint)) : ink;
+            if (mono && paint >= 2)
+                tint = C::greyLevel(.25f + .28f * ((paint - 2) / 6));
+            g.setColour(tint);
+            g.fillRect(row.withWidth(6));
+            // A filled mark is going round now. A ring starts on its next beat.
+            auto mark = ui::Rectangle<float>(9, 9).withCentre({float(x + 18), float(y + 9)});
+            g.setColour(ink);
+            if (on)
+                g.fillEllipse(mark);
+            else if (soon)
+                g.drawEllipse(mark.reduced(.75f), 1.5f);
+            g.setColour(live && !on && !soon ? ink.withAlpha(.5f) : ink);
+            g.setFont(ui::FontOptions(14.f, on ? ui::Font::bold : ui::Font::plain));
+            g.drawText(S::fromUTF8(z.name.c_str()), row.withTrimmedLeft(30).withTrimmedRight(96), ui::Justification::centredLeft);
+            string state;
+            if (live) {
+                int fish = 0;
+                for (auto &f : moving)
+                    fish += f.drift && f.pos >= 0 && f.pos < int(owned.at.size()) && ranges::count(owned.at[f.pos], id);
+                state = (fish ? to_string(fish) + " fish    " : string()) + (on ? "playing" : soon ? "next bar" : "waiting");
+            } else if (auto own = strandOf(id))
+                state = to_string(own->cells.size()) + " steps";
+            g.setFont(ui::FontOptions(12.f));
+            g.drawText(S(state), row.withTrimmedRight(6), ui::Justification::centredRight);
+        }
+    }
+    bool partListDown(ui::Point<int> at) {
+        for (auto &[row, id] : partRows)
+            if (row.contains(at) && partRowCount()) {
+                openPart(id);
+                refresh();
+                notice = p.ins.at(id).name + "    /    Click inside its loop to shape the sound. Note edits its melody.";
+                repaint();
+                return true;
+            }
+        return false;
     }
     void bendParts() {
         check(!t.running, "Stop first, because the grid changes size");
@@ -3789,6 +3872,31 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             for (int i : {0, p.w * p.h - 1, p.at(20, 20)})
                 check(index(box(i).getCentre()) == i, "Clicks land on the centred squares");
         }
+        // The lower part of the Look panel lists every part, shows what it is doing, and goes to it on a click.
+        {
+            songDemo();
+            auto image = createComponentSnapshot(getLocalBounds());
+            check(partRows.size() >= 8 && partRows.front().first.getY() > contentNeed && partRows.back().first.getBottom() < side.getBottom(), "Part list");
+            for (auto &f : fieldsShown)
+                check(f.r.getBottom() <= partListTop(), "The square's values stay above the list");
+            auto row = partRows[6];
+            partListDown(row.first.getCentre());
+            check(currentPart() == row.second && mode == "Look", "A click goes to the part");
+            {
+                lock_guard guard(t.lock);
+                t.init(p);
+                vector<Stereo> b(48000 * 14);
+                t.engine->render(b);
+            }
+            timerCallback();
+            check(!playing.empty(), "Something is playing");
+            snap("Parts.png");
+            command("Stop");
+            command("Note");
+            createComponentSnapshot(getLocalBounds());
+            check(partRows.empty(), "Only in Look");
+            command("Look");
+        }
         // Loops inside loops: one square, two parts, and either can be edited there.
         {
             songDemo();
@@ -5523,6 +5631,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         }
         int i = index(e.getPosition());
         if (i < 0) {
+            if (mode == "Look" && panel && !e.mods.isPopupMenu() && partListDown(e.getPosition()))
+                return;
             if (mode == "Look" && panel)
                 safe([&] { fieldDown(e.getPosition(), e.mods.isPopupMenu()); });
             return;
@@ -6445,6 +6555,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             fieldsShown.clear();
             if (mode == "Look" && layered(cell)) {
                 drawSquarePanel(g, text, x, y);
+                drawPartList(g);
                 frame(g, canvas.getUnion(canvasHead));
                 frame(g, side);
                 text(notice, {10, getHeight() - 28, getWidth() / 2 - 16, 28}, 13, teal);
@@ -6487,9 +6598,14 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                         y += 19;
                     }
                 }
-                text(live, {x, y + 6, inner(), max(1, min(94, side.getBottom() - y - 8))}, 14, ink, 5);
+                text(live, {x, y + 6, inner(), max(1, min(94, panelBottom() - y - 8))}, 14, ink, 5);
+                contentNeed = y + (live.empty() ? 0 : 100);
             }
         }
+        if (mode == "Look")
+            drawPartList(g);
+        else
+            partRows.clear();
         frame(g, canvas.getUnion(canvasHead));
         if (panel)
             frame(g, side);
