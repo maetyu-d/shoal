@@ -9,7 +9,7 @@ Eight pieces, each adding one idea to the one before, ending in a full song. Cho
 5. **[A beat](Learn5Beat.shoal).** One sound can hold a whole drum kit. The note's height chooses the drum: 1 kick, 2 snare, 3 hat, 4 kick and hat, 5 quiet snare, 6 open hat, 7 kick and snare, 8 rim. *Try it:* move some heights to make your own pattern.
 6. **[Loops in loops](Learn6Nested.shoal).** The beat sits inside a four-bar bass line. A fish in the outer part plays the bass alone, and a fish inside both plays both. *Try it:* stop, choose **Fish** and aim the loose fish elsewhere.
 7. **[Fish that arrange](Learn7Wander.shoal).** Five parts and two loose fish, which decide what plays when. Their wakes carry sound settings from square to square, and when they meet the crash plays. *Try it:* watch the part list in the side panel to see what is playing and what starts next.
-8. **[Harbour Lights](Learn8HarbourLights.shoal).** A full song in A minor at 104 bpm: beat, bass, pad, plucks, bells, lead and crash, over the chords Am, F, C and G. It opens with the lead alone and builds. The beat arrives after about 40 seconds and drops out twice for quieter stretches. It plays on until you stop it. **File → Export Audio** saves as much of it as you like.
+8. **[Acid Breaks](AcidBreaks.shoal).** A full song at 152 bpm that uses everything above: two acid lines with chopped breaks, a roll and a crash inside them, and a pad and bleeps below. It opens with pad and bleeps, and two loose fish bring in the rest. It plays on until you stop it. **File → Export Audio** saves as much of it as you like. More [about the piece](#acid-breaks) below.
 
 # Crosscurrent
 

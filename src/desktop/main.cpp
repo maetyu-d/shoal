@@ -4058,7 +4058,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         for (int n = 0; n < int(lessons().size()); n++) {
             learn(n);
             string name = lessons()[n].name;
-            check(mode == "Look" && p.ins.size() == size_t(vector{1, 1, 1, 1, 1, 2, 5, 7}[n]), name + " opens");
+            check(mode == "Look" && p.ins.size() == size_t(vector{1, 1, 1, 1, 1, 2, 5, 8}[n]), name + " opens");
             check(ui::GlyphArrangement::getStringWidthInt(ui::FontOptions(13.f), S::fromUTF8(notice.c_str())) < getWidth() / 2 - 16, name + ": its tip fits");
             Engine e(p);
             vector<Stereo> b(48000 * 12);
@@ -5228,7 +5228,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             {"A beat", "Learn5Beat_shoal", "Here a note's height chooses the drum. Choose Note and move some."},
             {"Loops in loops", "Learn6Nested_shoal", "The beat sits inside the bass. A fish inside both plays both."},
             {"Fish that arrange", "Learn7Wander_shoal", "Two loose fish decide which of five parts play. When they meet, the crash plays."},
-            {"A full song: Harbour Lights", "Learn8HarbourLights_shoal", "Seven parts, three loose fish. The beat comes in after about 40 seconds."}};
+            {"A full song: Acid Breaks", "AcidBreaks_shoal", "Two acid lines with chopped breaks inside, a pad and bleeps. Two loose fish arrange it."}};
         return all;
     }
     void learn(int n) {

@@ -149,4 +149,4 @@ Actions have a text form in `say.hpp`, used by Act in the editor, with instrumen
 In Look a piece of a sound can be rewritten, changed, wrapped or removed where it sits. The side panel lists every part and what it is doing. The window is laid out on one set of columns and grid lines show over coloured squares. New demo Acid Breaks.
 
 ## 0.2.1 • Menu bar, lessons, New Part fix
-Commands are in a native macOS menu bar, or under a Menu button elsewhere, with one table of shortcuts behind both. Added a Settings window and copy and paste of squares. Eight lessons go from one note to the song Harbour Lights. New Part in the File menu failed in 0.2.0 because its number was read as a recent file. The app now reports the project's version.
+Commands are in a native macOS menu bar, or under a Menu button elsewhere, with one table of shortcuts behind both. Added a Settings window and copy and paste of squares. Eight lessons go from one note to a full song, Acid Breaks. New Part in the File menu failed in 0.2.0 because its number was read as a recent file. The app now reports the project's version.
