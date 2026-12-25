@@ -346,6 +346,12 @@ The plain family has everything a classic synthesiser voice needs: a bright tone
 - `(low sound 900 0.4)` removes what is above 900 Hz. The last number is the ring, from 0 to just under 1: it lifts the sound right at 900 Hz, which gives the filter its voice. `high` removes what is below its frequency, and `band` keeps only what is near it.
 - `(adsr (gate) 0.01 0.15 0.6 0.3)` rises in 0.01 seconds, falls for 0.15 seconds to a level of 0.6, holds there while the note lasts, and fades in 0.3 seconds once it ends.
 
+**Notes that touch.** While one note runs straight into the next, `(gate)` stays at 1, so an `adsr` carries on without starting again. That suits a smooth bass or lead. To strike every note, take the tick away from the gate, which leaves a gap too short to hear:
+
+```lisp
+(out (mul (tri 330) (adsr (sub (gate) (trig)) 0.002 0.15 0 0.15)))
+```
+
 The filter's frequency can be any sound, so a second envelope can open and close it on every note:
 
 ```lisp
@@ -504,6 +510,8 @@ A filter with plenty of ring turns hiss into wind, and a slow wave makes it gust
 ```lisp
 (out (mul (band (noise) (add 900 (mul 600 (wave 0.3))) 0.9) (env (gate) 0.3 0.8)))
 ```
+
+Hear all of these pieces together in **Examples → Lantern Reef**.
 
 ### The older set
 

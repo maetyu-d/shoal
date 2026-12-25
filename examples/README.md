@@ -48,6 +48,28 @@ Squelching acid lines over fast chopped breakbeats, at 152 bpm on a 44 x 24 fiel
 
 The same start always gives the same performance.
 
+# Lantern Reef
+
+A spacious piece in D minor at 90 bpm over drums at 180, where death metal meets drum and bass. It is built from the sound pieces that work in everyday units. Choose **Examples → Lantern Reef** or launch with `--reef`. Choose a part and then **Nest** to see how its sound is made.
+
+| Part | What to look at |
+| --- | --- |
+| Pad | Six `sawtooth` tones through `low`, then `chorus` and `reverb`. Its loop is the edge of the whole grid |
+| Bass | `sawtooth` through `low` with an `adsr` opening the filter, then `drive` |
+| Blast | A bar of blast beat, then a bar of double kick, through heavy `drive`. The kick is a falling tone with a click of `high` noise, and the cymbal is a clanging `fm` |
+| Break | A chopped break with ghost snares and runs of double kick. The same kit, tuned rounder and cleaner |
+| Bell | `fm` in a `reverb`, moved from side to side by `pan` |
+| Arp | `pulse` through a ringing `low`, with echoes |
+| Lead | `tri` with a little vibrato and `chorus` |
+| Wind | Noise through a narrow `band` |
+| Spark | `high` noise and a clanging `fm`. It plays after two fish meet |
+
+Every tune is written as piano keys with `note`. Two drifting fish arrange it. It opens with pad, bell and wind. The bass arrives after about 13 seconds, the break follows it, and the blast beats cut in at about 37. The arp sits inside the bell loop.
+
+Both drum loops sit side by side inside the bass loop, so a fish crossing the bass cuts from one to the other. Their own fish have a `rate` of a half, which makes them swim twice as fast as the rest. A note's height chooses the drum: 1 kick, 2 snare, 3 cymbal, 4 kick and cymbal, 5 snare and cymbal, 6 all three, 7 ghost snare, 8 kick and crash. Redraw the heights with **Note** to write your own beat.
+
+The same start always gives the same performance.
+
 # Crosswinds
 
 Five fish cross one field of bars, each at its own angle. Choose **Examples → Crosswinds** or launch with `--crosswinds`. Every bar plays its pitch when any fish touches it, so the angle decides the melody and rhythm. One swims straight, one diagonally, and the others at `[3, 1]`, `[-1, 3]` and `[-5, 2]`. The bass takes two units per step. The field wraps, so each course returns to its start after a different time.

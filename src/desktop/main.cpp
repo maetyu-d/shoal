@@ -4105,7 +4105,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                 check(menuKey(K(key.key, ui::ModifierKeys(key.mods), 0)) == key.id, "Shortcut reaches its item");
                 check(!menuCommands.getKeyMappings()->getKeyPressesAssignedToCommand(key.id).isEmpty(), "Shortcut shows in the menu");
             }
-            check(pieces.size() == 25, "Examples in the menu");
+            check(pieces.size() == 26, "Examples in the menu");
             for (int id : pieces) {
                 openDoc(blank());
                 auto empty = doc;
@@ -4184,6 +4184,26 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                 peak = max({peak, abs(x.l), abs(x.r)});
             check(!e.failed && !e.clipped && peak > .02f && peak < .5f, "Acid Breaks plays");
             snap("Acid.png");
+            songDemo();
+        }
+        // The reef opens, plays, and holds every one of the pieces in everyday units.
+        {
+            reefDemo();
+            check(p.w == 44 && p.h == 22 && p.ins.size() == 9 && p.ins.at(3).name == "Blast" && p.ins.at(4).name == "Break" && p.ins.at(2).name == "Bass" && mode == "Look", "Lantern Reef opens");
+            set<string> used;
+            for (auto &[id, ins] : p.ins)
+                for (auto &n : Graph(ins.expr).nodes)
+                    used.insert(n.op);
+            for (string op : {"sawtooth", "tri", "fm", "note", "adsr", "low", "high", "band", "drive", "chorus", "reverb", "pan"})
+                check(used.count(op), "Lantern Reef uses " + op);
+            Engine e(p);
+            vector<Stereo> b(48000 * 20);
+            e.render(b);
+            float peak = 0;
+            for (auto &x : b)
+                peak = max({peak, abs(x.l), abs(x.r)});
+            check(!e.failed && !e.clipped && peak > .02f && peak < .5f, "Lantern Reef plays");
+            snap("Reef.png");
             songDemo();
         }
         // Loops inside loops: one square, two parts, and either can be edited there.
@@ -5215,6 +5235,16 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
         refresh();
         notice = "Acid Breaks    /    Two acid lines with chopped breaks inside them. In a break, a note's height chooses the drum.";
     }
+    void reefDemo() {
+        openDoc(J::parse(BinaryData::LanternReef_shoal));
+        trails = true;
+        selected = 201;
+        cell = p.ins.at(2).anchor;
+        command("Look");
+        fit();
+        refresh();
+        notice = "Lantern Reef    /    A calm reef over blast beats and chopped breaks at double speed. Choose a part, then Nest, to see how it is built.";
+    }
     // Eight pieces, each adding one idea to the one before. The last is a whole song.
     struct Lesson {
         const char *name, *resource, *tip;
@@ -5514,6 +5544,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
             m.addSeparator();
             item(m, 33, "Spring Tide");
             item(m, 46, "Acid Breaks");
+            item(m, 47, "Lantern Reef");
             item(m, 35, "Crosswinds");
             m.addSeparator();
             item(sounds, 32, "Night Tide (Subtractive)");
@@ -5779,6 +5810,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener, ui::MenuBarModel {
                             confirm([this, k] { learn(k - 950); });
                         else if (k == 46)
                             confirm([this] { acidDemo(); });
+                        else if (k == 47)
+                            confirm([this] { reefDemo(); });
                         else if (k == 39)
                             packParts();
                         else if (k == 38)
@@ -7495,6 +7528,8 @@ struct App : ui::JUCEApplication {
             window->editor->learn(clamp(args.substring(at + 8).getIntValue(), 1, int(Editor::lessons().size())) - 1);
         if (!test && args.contains("--acid"))
             window->editor->acidDemo();
+        if (!test && args.contains("--reef"))
+            window->editor->reefDemo();
         if (!test && (args.contains("--subtractive") || args.contains("--fm")))
             window->editor->classicDemo(args.contains("--fm"));
         if (!test && args.contains("--undertow"))
