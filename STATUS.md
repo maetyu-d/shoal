@@ -159,3 +159,6 @@ Twelve pieces in everyday units: `sawtooth` (rounded at its jump), `tri`, `fm`, 
 
 ## 0.3.1 • Lantern Reef
 A demo of nine parts and two drifting fish, with blast beats and a chopped break running at twice the tempo, that uses all twelve plain sound pieces, in the Examples menu and with `--reef`. The pad's loop is the edge of the grid and encloses the rest. The guide explains how touching notes behave with `adsr`. No speaker check.
+
+## Unreleased • More plain synthesis pieces
+Twelve more: `super`, `hollow` and `tear` tones, `pluck` and `chime`, a four-stage `deep` filter, `vowel`, `glide`, `strike`, `crush`, `phaser` and `echo`, with four more ready-made voices. Note names follow the new tones and `glide`. Unit tests measure pitch to 6 cents, ring times, filter slope, vowels, glide and echo times. Each costs under 1% of a core. Earlier pieces are unchanged. No speaker check.

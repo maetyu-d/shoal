@@ -346,10 +346,10 @@ The plain family has everything a classic synthesiser voice needs: a bright tone
 - `(low sound 900 0.4)` removes what is above 900 Hz. The last number is the ring, from 0 to just under 1: it lifts the sound right at 900 Hz, which gives the filter its voice. `high` removes what is below its frequency, and `band` keeps only what is near it.
 - `(adsr (gate) 0.01 0.15 0.6 0.3)` rises in 0.01 seconds, falls for 0.15 seconds to a level of 0.6, holds there while the note lasts, and fades in 0.3 seconds once it ends.
 
-**Notes that touch.** While one note runs straight into the next, `(gate)` stays at 1, so an `adsr` carries on without starting again. That suits a smooth bass or lead. To strike every note, take the tick away from the gate, which leaves a gap too short to hear:
+**Notes that touch.** While one note runs straight into the next, `(gate)` stays at 1, so an `adsr` carries on without starting again. That suits a smooth bass or lead. To strike every note, use `(strike)` in place of `(gate)`. It is the same, but dips for an instant at the start of each note:
 
 ```lisp
-(out (mul (tri 330) (adsr (sub (gate) (trig)) 0.002 0.15 0 0.15)))
+(out (mul (tri 330) (adsr (strike) 0.002 0.15 0 0.15)))
 ```
 
 The filter's frequency can be any sound, so a second envelope can open and close it on every note:
@@ -378,6 +378,64 @@ Heights 1, 2 and 3 play C, E and G, and height 4 the C above. The app shows the 
 
 ```lisp
 (out (mul (mul (drive (low (sawtooth 55) 400 0.7) 4) (adsr (gate) 0.005 0.1 0.8 0.1)) 0.5))
+```
+
+### Bigger, sharper tones
+
+Three more tones, all clean on high notes:
+
+```lisp
+(out (mul (super 110 0.6) (mul (adsr (gate) 0.02 0.2 0.7 0.4) 0.7)))
+```
+
+- `(super hz spread)` is seven sawtooths at once, drifting apart as the spread goes from 0 to 1. One piece makes a huge pad or lead.
+- `(hollow hz width)` is `pulse` without the rough edge. Moving the width slowly, as in `(hollow 110 (add 0.5 (mul 0.35 (wave 0.4))))`, makes one tone swirl.
+- `(tear hz ratio)` is a sawtooth cut off and restarted by another. The pitch stays at `hz` and the ratio, from 1 up, changes only the colour. Sweep it for a tearing, vocal lead:
+
+```lisp
+(out (mul (tear 110 (add 1 (mul 5 (adsr (strike) 0.005 0.6 0.1 0.2)))) (mul (adsr (gate) 0.005 0.1 0.8 0.1) 0.6)))
+```
+
+**A heavier filter.** `(deep sound hz ring)` removes highs twice as steeply as `low`, and its ring can go all the way to 1, where it sings a note of its own. It is the one for squelching bass:
+
+```lisp
+(out (mul (deep (sawtooth 55) (add 90 (mul 1600 (adsr (strike) 0.003 0.2 0.05 0.1))) 0.85) (adsr (gate) 0.003 0.1 0.8 0.08)))
+```
+
+**Sliding between notes.** `(glide value seconds)` takes that long to move to each new value, evenly in pitch. Put it round the pitch:
+
+```lisp
+(out (mul (hollow (glide (note (sequence (mul (geo h) 0.015625) 48 36 43 46)) 0.09) 0.4) (mul (adsr (gate) 0.005 0.1 0.8 0.1) 0.5)))
+```
+
+### Plucked and struck
+
+These two make a whole note by themselves. Each needs something to set it off, usually `(strike)`, and rings for the number of seconds you give, however short the note is.
+
+```lisp
+(out (pluck (strike) 220 2.5 0.6))
+```
+
+`(pluck strike hz ring bright)` is a string. Bright runs from 0, a soft thumb, to 1, a hard pick.
+
+```lisp
+(out (mul (chime (strike) 440 1.2 0.2) 0.7))
+```
+
+`(chime strike hz ring metal)` is something hit with a mallet. Metal runs from 0, a wooden bar whose knock dies at once, to 1, a metal tube that keeps ringing.
+
+### Voices and grit
+
+`(vowel sound mouth)` shapes a sound like a mouth. 0 to 4 are *ah*, *eh*, *ee*, *oh* and *oo*, and numbers between slide from one to the next. Give it a bright tone and move the mouth, and it talks:
+
+```lisp
+(out (mul (vowel (tear 110 2.5) (mul 3 (adsr (strike) 0.15 0.3 0.3 0.2))) (adsr (gate) 0.005 0.1 0.8 0.1)))
+```
+
+`(crush sound bits rate)` makes a sound coarse, like an old sampler. Fewer bits add crackle and a lower rate adds a metallic ring:
+
+```lisp
+(out (mul (crush (wave (add 60 (mul 200 (adsr (strike) 0 0.05 0 0.05)))) 5 7000) (adsr (strike) 0.001 0.3 0 0.3)))
 ```
 
 ### Envelopes with stages
@@ -499,6 +557,15 @@ Three pieces finish a sound.
 - `(chorus sound speed depth)` adds a copy that drifts slightly out of time, so one tone sounds like several. Speed is in Hz and depth runs from 0 to 1.
 - `(reverb sound size wet)` puts the sound in a room. Size runs from 0, a cupboard, to 1, a cathedral. Wet is how much room to mix in, from 0 for none to 1 for only the room.
 
+Two more move or repeat a sound:
+
+- `(phaser sound speed depth)` sweeps soft notches through it, for a slow, watery swirl.
+- `(echo sound seconds repeat dark)` gives the sound and then its repeats. Repeat is how loud each one is beside the last, and dark dulls them as they go, as distance does. The longest time is 2 seconds. At 90 bpm three quarters of a beat is 0.5 seconds.
+
+```lisp
+(out (echo (mul (phaser (super 220 0.4) 0.3 0.9) (mul (adsr (strike) 0.005 0.12 0 0.12) 0.7)) 0.5 0.55 0.5))
+```
+
 `pan` goes in place of `out` and puts the sound somewhere between the speakers, from -1 on the left to 1 on the right. The place can move:
 
 ```lisp
@@ -511,7 +578,7 @@ A filter with plenty of ring turns hiss into wind, and a slow wave makes it gust
 (out (mul (band (noise) (add 900 (mul 600 (wave 0.3))) 0.9) (env (gate) 0.3 0.8)))
 ```
 
-Hear all of these pieces together in **Examples → Lantern Reef**.
+Hear many of these pieces together in **Examples → Lantern Reef**.
 
 ### The older set
 
@@ -521,8 +588,8 @@ Their numbers run from -128 to 127 and pitches are not in Hz, so tune them by ea
 
 ### Good to know
 
-- **Very high notes can sound rough.** `pulse` and the x and older tones are simple ones and pick up a gritty edge near the top of the range. A filter tames it. `sawtooth`, `tri`, `wave` and `fm` stay clean.
-- **A reverb rings on after the note**, and uses more of the computer than any other piece. One on a pad is fine. One on every part adds up.
+- **Very high notes can sound rough.** `pulse` and the x and older tones are simple ones and pick up a gritty edge near the top of the range. A filter tames it. `sawtooth`, `super`, `hollow`, `tear`, `tri`, `wave` and `fm` stay clean.
+- **A `reverb` or `echo` rings on after the note.** That is usually what you want, but it means a part takes a moment to fall silent.
 - **Every part of a sound runs all the time**, even a list item that is not chosen at the moment.
 - **Noise is repeatable.** A piece sounds the same each time unless you change its seed.
 - **Changing a sound while it plays** is smooth: the old version fades into the new one.
@@ -690,10 +757,17 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | `(pulse hz width)` | A hollow tone. Width runs from 0 to 1 |
 | `(sawtooth hz)` `(tri hz)` | A bright, buzzy tone and a soft one |
 | `(fm hz ratio depth)` | A tone wobbled by another, ratio times as fast. More depth is brighter |
+| `(super hz spread)` | Seven sawtooths drifting apart |
+| `(hollow hz width)` | `pulse` without the rough edge |
+| `(tear hz ratio)` | A sawtooth restarted by another. Ratio is colour, from 1 to 32 |
+| `(pluck (strike) hz ring bright)` | A plucked string that rings for that many seconds |
+| `(chime (strike) hz ring metal)` | A struck bar, from wood at 0 to metal at 1 |
 | `(note key)` | The Hz of a piano key. 69 is 440 Hz and 60 is middle C |
 | `(noise)` | Hiss |
 | `(dust rate)` | Random clicks, about that many a second |
 | `(gate)` `(trig)` | 1 while a note is held, and one tick at its start |
+| `(strike)` | As `(gate)`, but dips at the start of each note, so notes that touch each count |
+| `(glide value seconds)` | Slides to each new value, evenly in pitch |
 | `(env (gate) rise fall)` | A shape that rises and falls with the note, in seconds |
 | `(adsr (gate) rise fall level fade)` | Rises, falls to a held level, and fades when the note ends |
 | `(slew sound up down)` | Smooths changes, with separate times for rising and falling |
@@ -702,12 +776,17 @@ Where an action takes a number you can write a whole number, a fraction such as 
 | `(res sound hz amount)` | Rings at one pitch. Amount runs from 0 to just under 1 |
 | `(low sound hz ring)` `(high sound hz ring)` | Remove what is above, or below, a frequency. Ring runs from 0 to just under 1 |
 | `(band sound hz ring)` | Keeps only what is near a frequency |
+| `(deep sound hz ring)` | Removes highs twice as steeply. At a ring of 1 it sings |
+| `(vowel sound mouth)` | *Ah*, *eh*, *ee*, *oh*, *oo*, from 0 to 4 |
+| `(crush sound bits rate)` | Coarser: 1 to 16 bits, at that many steps a second |
 | `(drive sound push)` | Presses against a soft ceiling, for grit. Never louder than 1 |
 | `(leak sound amount)` | A simple smoother |
 | `(clip sound limit)` `(fold sound limit)` | Flattens, or folds back, anything beyond the limit |
 | `(delay sound seconds longest)` | One late copy |
 | `(comb sound seconds feedback longest)` | Repeating echoes |
 | `(chorus sound speed depth)` | Adds a drifting copy, to thicken |
+| `(phaser sound speed depth)` | A slow, watery sweep |
+| `(echo sound seconds repeat dark)` | The sound and its repeats, up to 2 seconds apart |
 | `(reverb sound size wet)` | A room. Size and wet run from 0 to 1 |
 | `(mul a b)` `(add a b)` `(sub a b)` `(div a b)` | Arithmetic |
 | `(mix a b ...)` | Adds up to 16 things |

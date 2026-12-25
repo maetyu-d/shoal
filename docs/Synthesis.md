@@ -8,7 +8,7 @@ The **LIVE** sliders change sound during playback. A drag makes one Undo step an
 
 This is the main synthesis set, at the top of **Choose operator**. It is ported from the SHLsp_extended desktop engine (same revision as below), which works in familiar units: oscillators tuned in Hz, simple filters, timed envelopes and a clock. New instruments start with the subtractive voice. Select the output and choose **Choose operator → Voices** for a ready-made subtractive or FM voice.
 
-There is also a plain set written for Shoal, not ported, in Hz, seconds and levels from 0 to 1: `sawtooth`, `tri`, `fm`, `note`, `adsr`, `low`, `high`, `band`, `drive`, `chorus`, `reverb` and `pan`. It is under **Sources**, **Shape**, **Time** and **Output**, with three voices of its own, and is described in [the language guide](Language.md#a-voice-in-everyday-units).
+There is also a plain set written for Shoal, not ported, in Hz, seconds and levels from 0 to 1: `sawtooth`, `tri`, `fm`, `note`, `adsr`, `low`, `high`, `band`, `drive`, `chorus`, `reverb` and `pan`, then `super`, `hollow`, `tear`, `pluck`, `chime`, `deep`, `vowel`, `glide`, `strike`, `crush`, `phaser` and `echo`. It is under **Sources**, **Shape**, **Control**, **Time** and **Output**, with seven voices of its own, and is described in [the language guide](Language.md#a-voice-in-everyday-units).
 
 * **Subtractive**: `xsaw` or `xsquare` into `xwave`, with `shenv` on the filter's Rate. Hear it in **Examples → Sounds → Night Tide**.
 * **FM**: put one `xhorn` in another's Nume. The inner Mul is the FM depth, the inner Add sets the pitch. Hear it in **Examples → Sounds → Glass Keys**.

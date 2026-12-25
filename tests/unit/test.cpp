@@ -267,6 +267,127 @@ int main() {
         }
         check(early > .01 && late < early * .2 && plain == 0);
         check(Graph("(out (reverb 0 1 1))", 48000).memory > Graph("(out (low 0 1 1))", 48000).memory + 7000 * sizeof(float));
+        // The second plain set. Pitch is the strongest repeat in the sound, to a fraction of a sample.
+        auto pitch = [&](const vector<Stereo> &b, size_t from, double guess) {
+            double best = -1, at = 0;
+            for (double cents = -60; cents <= 60; cents += 2) {
+                double hz = guess * pow(2., cents / 1200), re = 0, im = 0;
+                for (int i = 0; i < 24000; i++) {
+                    double w = .5 - .5 * cos(2 * numbers::pi * i / 24000), a = 2 * numbers::pi * hz * i / 48000;
+                    re += w * b[from + i].l * cos(a), im += w * b[from + i].l * sin(a);
+                }
+                if (double e = re * re + im * im; e > best)
+                    best = e, at = cents;
+            }
+            return at;
+        };
+        auto struck = [&](string expr, int frames, vector<int> at) {
+            Graph g(expr);
+            check(Graph(g.print()).print() == g.print(), expr);
+            g.prepare(48000, 1, 1, 1);
+            Fish who;
+            who.gate = true;
+            vector<Stereo> out;
+            for (int i = 0; i < frames; i++) {
+                who.trig = ranges::count(at, i) > 0;
+                out.push_back(g.process(48000, src, who, read));
+            }
+            return out;
+        };
+        for (auto [expr, hz] : map<string, double>{{"(out (super 220 0))", 220},
+                                                   {"(out (hollow 220 0.3))", 220},
+                                                   {"(out (tear 220 2.5))", 220},
+                                                   {"(out (wave (glide (note 57) 0.05)))", 220},
+                                                   {"(out (pluck (trig) 110 4 0.5))", 110},
+                                                   {"(out (pluck (trig) 440 4 0.2))", 440},
+                                                   {"(out (pluck (trig) 1760 4 0.9))", 1760},
+                                                   {"(out (chime (trig) 440 3 0))", 440},
+                                                   {"(out (chime (trig) 440 3 1))", 440}}) {
+            auto b = struck(expr, 48000, {0});
+            check(loud(b) <= 2, expr);
+            check(abs(pitch(b, 12000, hz)) <= 6, expr);
+        }
+        // Clean at high pitches: little below the note.
+        for (string s : {"(hollow 9000 0.5)", "(tear 4500 1)"})
+            check(loud(play("(out (low " + s + " 300 0))", 48000, test), 4800) < .03, s);
+        // A hollow tone spends its width up and the rest down.
+        {
+            auto b = play("(out (hollow 100 0.25))", 48000, test);
+            check(abs(ranges::count_if(b, [](auto &q) { return q.l > 0; }) - 12000) < 250);
+        }
+        // Ring is the time to fade to a thousandth.
+        for (string s : {"pluck (trig) 440 0.5 1", "chime (trig) 440 0.5 1"}) {
+            auto b = struck("(out (" + s + "))", 48000, {0});
+            float a = 0, z = 0;
+            for (int i = 2400; i < 4800; i++)
+                a = max(a, abs(b[i].l));
+            for (int i = 26400; i < 28800; i++)
+                z = max(z, abs(b[i].l));
+            check(z < a * .004 && z > a * .0001, s);
+        }
+        // Notes that touch: the gate stays up, a strike does not.
+        {
+            auto count = [&](string g) {
+                auto b = struck("(out (adsr " + g + " 0 0.01 0 0.01))", 6000, {0, 2000, 4000});
+                int n = b[0].l > .9;
+                for (size_t i = 1; i < b.size(); i++)
+                    n += b[i].l > .9 && b[i - 1].l <= .9;
+                return n;
+            };
+            check(count("(gate)") == 1 && count("(strike)") == 3);
+        }
+        // Glide starts on its value, then moves evenly in pitch and arrives.
+        {
+            Graph g("(out (glide (reg 2) 0.1))");
+            g.prepare(48000, 1, 1, 1);
+            Fish who;
+            who.reg[2] = {100};
+            check(g.process(48000, src, who, read).l == 100);
+            who.reg[2] = {400};
+            float half = 0, last = 0;
+            for (int i = 0; i < 4800; i++) {
+                last = g.process(48000, src, who, read).l;
+                if (i == 722)
+                    half = last; // Half the pitch distance is one octave up.
+            }
+            check(abs(half - 200) < 3 && abs(last - 400) < 8);
+        }
+        // Deep falls away twice as steeply as low, and sings at full ring without running off.
+        {
+            float gentle = loud(play("(out (low (mul 0.1 (wave 4000)) 1000 0))", 9600, test), 4800),
+                  steep = loud(play("(out (deep (mul 0.1 (wave 4000)) 1000 0))", 9600, test), 4800);
+            check(steep < gentle * .2 && loud(play("(out (deep (mul 0.1 (wave 100)) 2000 0))", 9600, test), 4800) > .09);
+            auto sing = play("(out (deep (mul 0.001 (noise)) 500 1))", 96000, test);
+            check(loud(sing, 72000) > .05 && loud(sing) <= 1 && abs(pitch(sing, 72000, 500)) < 30);
+            check(loud(play("(out (deep (mul 5 (noise)) (add 3000 (mul 2900 (wave 700))) 1))", 48000, test)) <= 1);
+        }
+        // Each vowel lets its own first tone through best.
+        for (auto [which, near] : map<string, std::pair<string, string>>{{"0", {"730", "270"}}, {"2", {"270", "730"}}, {"4", {"300", "1500"}}})
+            check(loud(play("(out (vowel (wave " + near.first + ") " + which + "))", 19200, test), 9600) >
+                      3 * loud(play("(out (vowel (wave " + near.second + ") " + which + "))", 19200, test), 9600), which);
+        {
+            set<float> heights;
+            int moves = 0;
+            auto b = play("(out (crush (wave 100) 3 1000))", 48000, test);
+            for (size_t i = 0; i < b.size(); i++)
+                heights.insert(b[i].l), moves += i && b[i].l != b[i - 1].l;
+            check(heights.size() <= 9 && moves <= 1000);
+        }
+        check(loud(play("(out (phaser (sawtooth 220) 0.5 1))", 96000, test)) < 2);
+        // Echo gives the sound, then repeats at even times, each quieter.
+        {
+            auto b = struck("(out (echo (trig) 0.1 0.5 0))", 24000, {0});
+            auto most = [&](int at) {
+                float v = 0;
+                for (int i = at - 20; i < at + 20; i++)
+                    v = max(v, abs(b[i].l));
+                return v;
+            };
+            check(b[0].l == 1 && most(4800) > .3 && most(9600) < most(4800) && most(9600) > .1 && most(7200) < .001);
+            auto dull = struck("(out (echo (trig) 0.1 0.5 1))", 24000, {0});
+            check(abs(dull[4801].l) < most(4800) * .5);
+            check(loud(play("(out (echo (noise) 2 0.98 0))", 192000, test)) < 10);
+        }
         for (string bad : {"(out (pan 1 0))", "(pan (pan 1 0) 0)", "(out (low 1 2))", "(out (adsr (gate) 1 1 1))"}) {
             bool failed = false;
             try {

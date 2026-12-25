@@ -110,7 +110,19 @@ enum class Op : uint8_t {
     knote,
     kpan,
     kchorus,
-    kreverb
+    kreverb,
+    ksuper,
+    khollow,
+    ktear,
+    kpluck,
+    kchime,
+    kdeep,
+    kvowel,
+    kglide,
+    kstrike,
+    kcrush,
+    kphaser,
+    kecho
 };
 struct Node {
     Op code = Op::none;
@@ -382,7 +394,8 @@ struct Graph {
                 {"xtoggle", 1},
                 {"xpulse", 1},
                 {"sawtooth", 1}, {"tri", 1}, {"fm", 3}, {"low", 3}, {"high", 3}, {"band", 3},
-                {"adsr", 5}, {"drive", 2}, {"note", 1}, {"pan", 2}, {"chorus", 3}, {"reverb", 3}};
+                {"adsr", 5}, {"drive", 2}, {"note", 1}, {"pan", 2}, {"chorus", 3}, {"reverb", 3},
+                {"super", 2}, {"hollow", 2}, {"tear", 2}, {"pluck", 4}, {"chime", 4}, {"deep", 3}, {"vowel", 2}, {"glide", 2}, {"strike", 0}, {"crush", 3}, {"phaser", 3}, {"echo", 4}};
             for (int i = 0; i < int(nodes.size()); i++) {
                 auto &n = nodes[i];
                 if (n.text.empty() && !n.id) {
@@ -462,7 +475,8 @@ struct Graph {
                     {"sawtooth", Op::ksawtooth}, {"tri", Op::ktri},       {"fm", Op::kfm},
                     {"low", Op::klow},           {"high", Op::khigh},     {"band", Op::kband},
                     {"adsr", Op::kadsr},         {"drive", Op::kdrive},   {"note", Op::knote},
-                    {"pan", Op::kpan},           {"chorus", Op::kchorus}, {"reverb", Op::kreverb}};
+                    {"pan", Op::kpan},           {"chorus", Op::kchorus}, {"reverb", Op::kreverb},
+                    {"super", Op::ksuper}, {"hollow", Op::khollow}, {"tear", Op::ktear}, {"pluck", Op::kpluck}, {"chime", Op::kchime}, {"deep", Op::kdeep}, {"vowel", Op::kvowel}, {"glide", Op::kglide}, {"strike", Op::kstrike}, {"crush", Op::kcrush}, {"phaser", Op::kphaser}, {"echo", Op::kecho}};
                 if (codes.contains(op))
                     n.code = codes.at(op);
                 int count = n.args.size();
@@ -817,12 +831,35 @@ struct Graph {
     // Reverb lines at 44.1 kHz: six damped combs, then three all-pass stages.
     static constexpr array<int, 9> rooms{1116, 1188, 1277, 1356, 1422, 1491, 556, 441, 341};
     static int room(int k, int fs) { return max(2, int(rooms[k] * double(fs) / 44100)); }
+    // A sawtooth at phase t, rounded over one sample each side of its jump.
+    static double smooth(double t, double dt) {
+        float v = 2 * t - 1;
+        if (dt > 0 && t < dt)
+            v -= (2 - t / dt) * t / dt - 1;
+        else if (dt > 0 && t > 1 - dt)
+            v -= ((t - 1) / dt + 2) * (t - 1) / dt + 1;
+        return v;
+    }
     // State for the plain filters and effects. Filters keep two values, reverb six and its lines.
     static size_t plainState(Op o, int fs) {
         if (o == Op::klow || o == Op::khigh || o == Op::kband)
             return 2;
         if (o == Op::kchorus)
             return size_t(.04 * fs) + 2;
+        if (o == Op::ksuper)
+            return 7; // One phase for each tone.
+        if (o == Op::kpluck)
+            return size_t(fs / 20) + 4; // Down to 20 Hz.
+        if (o == Op::kchime)
+            return 8; // Four phases, four levels.
+        if (o == Op::kdeep)
+            return 4;
+        if (o == Op::kvowel)
+            return 6;
+        if (o == Op::kphaser)
+            return 5; // Four stages and what is fed back.
+        if (o == Op::kecho)
+            return 2 * size_t(fs) + 4; // Two seconds.
         if (o != Op::kreverb)
             return 0;
         size_t total = 6;
@@ -1300,12 +1337,7 @@ struct Graph {
             } else if (o == Op::ksawtooth || o == Op::ktri || o == Op::kfm) {
                 double dt = clamp(abs(double(x)) / fs, 0., .49), t = n.phase;
                 if (o == Op::ksawtooth) {
-                    // The jump is rounded over one sample each side to keep high notes clean.
-                    v = 2 * t - 1;
-                    if (dt > 0 && t < dt)
-                        v -= (2 - t / dt) * t / dt - 1;
-                    else if (dt > 0 && t > 1 - dt)
-                        v -= ((t - 1) / dt + 2) * (t - 1) / dt + 1;
+                    v = smooth(t, dt);
                 } else if (o == Op::ktri) {
                     double q = t + .25;
                     v = 1 - 4 * abs(q - floor(q) - .5);
@@ -1378,6 +1410,145 @@ struct Graph {
                 }
                 n.cursor = (n.cursor + 1) % 1000000007;
                 v = x * (1 - part) + wet * part;
+            } else if (o == Op::kstrike)
+                v = f.gate && !f.trig; // A gap of one sample, so notes that touch each strike.
+            else if (o == Op::kglide) {
+                float t = clamp(y, 0.f, 60.f);
+                double step = t && n.cursor ? 1 - exp(-4.6 / (t * fs)) : 1; // 99% of the way in that time.
+                v = x > 0 && n.start > 0 ? n.start * pow(x / n.start, step) : n.start + (x - n.start) * step;
+                n.start = v;
+                n.cursor = 1;
+            } else if (o == Op::ksuper) {
+                static constexpr array<double, 7> offsets{-1, -.57, -.18, 0, .18, .56, .97};
+                if (!n.cursor)
+                    for (auto &phase : n.line)
+                        phase = randomWord(n.rng) / 4294967296.;
+                n.cursor = 1;
+                double sum = 0, wide = .03 * clamp(y, 0.f, 1.f);
+                for (int k = 0; k < 7; k++) {
+                    double dt = clamp(abs(double(x)) * (1 + wide * offsets[k]) / fs, 0., .49);
+                    sum += smooth(n.line[k], dt);
+                    double t = n.line[k] + dt;
+                    n.line[k] = t - floor(t);
+                    if (n.line[k] >= 1)
+                        n.line[k] = 0;
+                }
+                v = sum * .25;
+            } else if (o == Op::khollow) {
+                double dt = clamp(abs(double(x)) / fs, 0., .49), w = clamp(y, .02f, .98f), t = n.phase, u = t + 1 - w;
+                v = smooth(u - floor(u), dt) - smooth(t, dt) + 2 * w - 1;
+                n.phase += dt;
+                n.phase -= floor(n.phase);
+            } else if (o == Op::ktear) {
+                // A second sawtooth, restarted by the first. Eight small steps a sample keep it clean.
+                double dt = clamp(abs(double(x)) / fs, 0., .49) / 8, r = clamp(y, 1.f, 32.f), sum = 0;
+                for (int k = 0; k < 8; k++) {
+                    n.phase += dt;
+                    n.phase -= floor(n.phase);
+                    double t = n.phase * r;
+                    sum += 2 * (t - floor(t)) - 1;
+                }
+                v = sum / 8;
+            } else if (o == Op::kpluck) {
+                // A burst of noise goes round a loop as long as one cycle, losing a little each time.
+                int len = n.line.size();
+                float hz = clamp(abs(y), 20.f, fs / 4.f), b = .5f * (1 - clamp(get(3), 0.f, 1.f));
+                double d = clamp(fs / double(hz) - b, 2., len - 2.);
+                if (x > 0 && n.clock <= 0)
+                    n.start = ceil(d);
+                n.clock = x;
+                int j = (n.cursor + len - int(d)) % len;
+                v = lerp(n.line[j], n.line[(j + len - 1) % len], float(d - int(d)));
+                float in = 0;
+                if (n.start > 0) {
+                    in = (randomWord(n.rng) / 2147483648. - 1) * .7;
+                    n.start--;
+                }
+                double keep = pow(.001, 1 / (hz * double(clamp(z, .01f, 60.f))));
+                n.line[n.cursor] = in + float(keep) * ((1 - b) * v + b * n.prev);
+                n.cursor = (n.cursor + 1) % len;
+            } else if (o == Op::kchime) {
+                // Four tones struck together. Wood spreads them out and lets the high ones die first.
+                static constexpr array<double, 4> wood{1, 3.99, 9.4, 16.2}, metal{1, 2.41, 4.53, 6.87},
+                    level{.55, .22, .14, .09};
+                float hard = clamp(get(3), 0.f, 1.f);
+                if (x > 0 && n.clock <= 0)
+                    n.cursor = 1 + fs / 500;
+                n.clock = x;
+                for (int k = 0; k < 4; k++) {
+                    double part = abs(double(y)) * lerp(wood[k], metal[k], double(hard));
+                    if (part >= .45 * fs)
+                        continue;
+                    float &phase = n.line[k], &a = n.line[4 + k];
+                    double ring = clamp(z, .01f, 60.f) / (1 + k * lerp(4., .6, double(hard)));
+                    a = n.cursor > 0 ? a + (1 - a) * min(1., 2000. / fs) : a * exp(-6.9 / (ring * fs));
+                    v += level[k] * a * sin(2 * numbers::pi * phase);
+                    double t = phase + part / fs;
+                    phase = t - floor(t);
+                }
+                n.cursor = max(0, n.cursor - 1);
+            } else if (o == Op::kdeep) {
+                // Four stages in a row with the ring fed back through a soft limit.
+                float g = tan(numbers::pi * clamp(abs(y), 10.f, .45f * fs) / fs), h = g / (1 + g),
+                      k = 4.2f * clamp(z, 0.f, 1.f), later = 0;
+                for (int q = 0; q < 4; q++)
+                    later = later * h + n.line[q] / (1 + g);
+                float u = tanh((x * (1 + .5f * k) - k * later) / (1 + k * h * h * h * h));
+                for (int q = 0; q < 4; q++) {
+                    float step = (u - n.line[q]) * h, out = step + n.line[q];
+                    n.line[q] = out + step;
+                    u = out;
+                }
+                v = u;
+            } else if (o == Op::kvowel) {
+                static constexpr float mouth[5][3]{
+                    {730, 1090, 2440}, {530, 1840, 2480}, {270, 2290, 3010}, {570, 840, 2410}, {300, 870, 2240}};
+                static constexpr float level[5][3]{{1, .7f, .25f}, {1, .5f, .3f}, {1, .35f, .25f}, {1, .6f, .12f}, {1, .4f, .08f}};
+                float at = clamp(y, 0.f, 4.f);
+                int a = min(int(at), 3);
+                for (int q = 0; q < 3; q++) {
+                    float hz = lerp(mouth[a][q], mouth[a + 1][q], at - a), g = tan(numbers::pi * min(hz, .45f * fs) / fs),
+                          k = .13f, &s1 = n.line[2 * q], &s2 = n.line[2 * q + 1];
+                    float high = (x - (g + k) * s1 - s2) / (1 + g * (g + k)), band = g * high + s1, low = g * band + s2;
+                    s1 = g * high + band;
+                    s2 = g * band + low;
+                    v += 2.5f * k * band * lerp(level[a][q], level[a + 1][q], at - a);
+                }
+            } else if (o == Op::kcrush) {
+                float hz = clamp(abs(z), 1.f, float(fs));
+                if (!n.cursor || n.phase >= 1) {
+                    float steps = pow(2.f, clamp(y, 1.f, 16.f) - 1);
+                    n.start = round(x * steps) / steps;
+                    n.phase -= n.cursor ? 1 : 0;
+                    n.cursor = 1;
+                }
+                n.phase += hz / fs;
+                v = n.start;
+            } else if (o == Op::kphaser) {
+                double swing = .5 + .5 * sin(2 * numbers::pi * n.phase);
+                float hz = 300 * pow(12., swing * clamp(z, 0.f, 1.f)), g = tan(numbers::pi * hz / fs),
+                      a = (g - 1) / (g + 1), u = x + .5f * n.line[4];
+                for (int q = 0; q < 4; q++) {
+                    float out = a * u + n.line[q];
+                    n.line[q] = u - a * out;
+                    u = out;
+                }
+                n.line[4] = u;
+                v = .5f * (x + u);
+                n.phase += clamp(double(y) / fs, 0., .49);
+                n.phase -= floor(n.phase);
+            } else if (o == Op::kecho) {
+                int len = n.line.size() - 2; // The last two hold the time in use and the darkened repeat.
+                float want = clamp(y * fs, 1.f, len - 2.f), &d = n.line[len], &dull = n.line[len + 1];
+                d = d ? d + (want - d) * min(1.f, 8.f / fs) : want;
+                int j = (n.cursor + len - int(d)) % len;
+                float late = lerp(n.line[j], n.line[(j + len - 1) % len], d - int(d));
+                float dark = clamp(get(3), 0.f, 1.f), soft = 1 - exp(-2 * numbers::pi * 18000 * pow(.03, dark) / fs);
+                dull += (late - dull) * soft;
+                float again = dull * clamp(z, 0.f, .98f);
+                n.line[n.cursor] = x + again;
+                n.cursor = (n.cursor + 1) % len;
+                v = x + again;
             } else if (o == Op::kdelay || o == Op::kcomb) {
                 int len = n.line.size();
                 float d = clamp(y * fs, 1.f, float(len - 2));

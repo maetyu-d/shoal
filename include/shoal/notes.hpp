@@ -953,6 +953,8 @@ inline vector<vector<double>> tables(const Graph &g) {
             to.node = up;
             if (q.op == "note" && !at.note)
                 to.note = true;
+            else if (q.op == "glide" && !slot)
+                ;
             else if (at.note && (q.op == "mul" || q.op == "add"))
                 continue;
             else if (q.op == "mul" || q.op == "add") {
@@ -964,7 +966,9 @@ inline vector<vector<double>> tables(const Graph &g) {
                     to.offset += nodes[other].value;
             } else if (q.op != "sequence" || !slot) {
                 bool horn = (q.op == "xhorn" || q.op == "xsaw") && !slot && literal(q.args[1]);
-                bool plain = !slot && (q.op == "wave" || q.op == "sawtooth" || q.op == "tri" || q.op == "fm");
+                bool plain = !slot && (q.op == "wave" || q.op == "sawtooth" || q.op == "tri" || q.op == "fm" || q.op == "super" || q.op == "hollow" ||
+                                       q.op == "tear");
+                plain |= slot == 1 && (q.op == "pluck" || q.op == "chime");
                 if (!horn && (q.op != "xstring" || slot != 1) && !plain)
                     continue;
                 vector<double> hz;
