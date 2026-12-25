@@ -1,4 +1,4 @@
-# Shoal 0.2.1 • Apple silicon development build
+# Shoal 0.2.2 • Apple silicon development build
 
 The default two-block simulator passed ten minutes with zero underruns. Both the producer and simulated device received macOS deadline scheduling. Two normal-priority device controls suffered long pauses and failed. See [measurements](docs/Verification.md) and [Nest editor controls](docs/Keyboard.md).
 
@@ -150,3 +150,6 @@ In Look a piece of a sound can be rewritten, changed, wrapped or removed where i
 
 ## 0.2.1 • Menu bar, lessons, New Part fix
 Commands are in a native macOS menu bar, or under a Menu button elsewhere, with one table of shortcuts behind both. Added a Settings window and copy and paste of squares. Eight lessons go from one note to a full song, Acid Breaks. New Part in the File menu failed in 0.2.0 because its number was read as a recent file. The app now reports the project's version.
+
+## 0.2.2 • Language guide
+docs/Language.md is a guide from one square up to whole pieces, with a chapter on building sounds and lists of every sound piece. The specification moved to docs/Specification.md. The guide test runs each of the guide's 62 examples. Help links to the guide.
