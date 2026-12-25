@@ -189,6 +189,10 @@ An operand is an integer, {"ratio":[n,d]}, {"geo":"a"}, {"reg":0}, {"pop":true},
 | tune | step, low, high | Add step to the number of an on-grid sound at this cell, in every sounding voice and later ones. Past one limit it restarts at the other. Lasts until reset. Faults on a fixed number, warns where there is none |
 | jump | x, y | On departure move to this cell instead of ahead, without travel cost. Black faults |
 | heading | across, down | Travel in any direction. Values are −512 to 512 cells, not both zero. Down is positive |
+| (none) | | **Enclosure.** A bound fish whose route returns to its start along arrows, at least 8 cells round and without crossing a grid edge, is a loop. It owns every cell its route encloses, by the even-odd rule. A drifting fish arriving on an owned cell acts as play for each owner, innermost first, with middle halfway between the loop's lowest and highest stated note heights, or 0 if they are equal. While the project has any drifting fish, each loop fish arriving at its start cell acts as cue 16 unless that cell holds sync, cue or meet |
+| play | instrument ID, middle | Applies this square's stacked lane values to the voices of fish bound to that instrument and marks it visited. If one of them is sounding a note whose height is above middle, the arriving fish turns one sixteenth clockwise, below middle anticlockwise. Middle 0 never turns |
+| cue | steps | Holds a bound fish until the next whole multiple of steps from the start at which its instrument is being visited, or has been since its last cue |
+| meet | steps | As cue, but it goes on when two drifting fish have met since it last did. Two drifting fish meet when one arrives within one cell of the other, diagonals included, having been further apart. They exchange headings |
 | send | target fish ID, value | Queue mailbox value |
 | recv | none | Pop oldest mailbox value onto stack or block until one arrives |
 | paint | paint,x,y | Same as p |
@@ -202,6 +206,10 @@ An operand is an integer, {"ratio":[n,d]}, {"geo":"a"}, {"reg":0}, {"pop":true},
 | die | none | Same as @ |
 
 Where x,y identify a body they must resolve to a chromatic cell. Event IDs are positive uint32 in files and positive VM integers when computed. Invalid targets are explicit faults. For sample, an absent/dead voice reads zero with a trace warning. Mono is (L+R)/2. Peak is max absolute mono and rms is sqrt(mean(mono²)) over the preceding complete interval. Initial meters are zero. Convert to fixed by multiplying by 65536, truncating and saturating. Use these same quantised readings for until.
+
+**Text form.** `say.hpp` reads and writes an action as an expression: `(op arg ...)`, outer brackets optional. An integer is itself, `n/d` a ratio, `pop` and `fish` those operands, a geometry key or `(geo key)` a geo operand, `(reg n)` a register, `(fixed n)` a raw fixed value. The first argument of bind and play may be an instrument name, quoted if it has spaces, compared without case. The file form is unchanged. The editor finds an identical action or adds one.
+
+**Dials.** In an instrument expression `(dial name value low high)` parses as the number `value`, with no node of its own. The graph records the name and range. A lane on that number takes its name and range from the dial. The editor adds a lane for a dial that has none.
 
 ## 7. Clock and ordering
 
@@ -333,10 +341,10 @@ Use .shoal, UTF-8 JSON, schema version 1. Require schema, version, grid, instrum
 | schema, version | "shoal", 1 |
 | settings | seed uint32 default 1, bpm 120, unitsPerQuarter 4, masterGain 0.125 in [0,1], arithmetic "checked" or "i8", travel [0,1] |
 | grid | width, height, wrapX and wrapY default true, cells array |
-| grid.cells | Sparse tuples [x,y,paint,glyph,actionId]. One printable supported ASCII character or space. Missing cells are white with space and action 0. Duplicate positions invalid |
+| grid.cells | Sparse tuples [x,y,paint,glyph,actionId,values?]. values holds up to eight levels from 0 to 64. The first, when not zero, is the height (geo h) reads from that arrival on. The rest are lane slots. One printable supported ASCII character or space. Missing cells are white with space and action 0. Duplicate positions invalid |
 | actions | Array of {id,op,args}, default empty |
-| instruments | Array of {id,name,expr,anchor?,patch?}. Name is UTF-8 up to 128 bytes. expr is §9 text. anchor is [x,y]. patch is [x,y], the top-left cell where the sound is shown. Its layout is derived from expr |
-| fish | Array of {id,x,y,dir,instrument?,rate?,stack?,registers?}. dir is E,SE,S,SW,W,NW,N,NE or [across,down] in cells for any other angle. Instrument 0 or absent means unbound. rate defaults [1,1] |
+| instruments | Array of {id,name,expr,anchor?,patch?,lanes?}. Name is UTF-8 up to 128 bytes. expr is §9 text. anchor is [x,y]. patch is [x,y], the top-left cell where the sound is shown. Its layout is derived from expr. A third value of 1 shows one operator per cell. Larger values limit its rows, and it continues in further columns. lanes is an array of {op,arg,y,height,paint,low,high,slot?}. With slot 1 to 7 the level is that value of the square the fish is on, wherever it is, instead of painted cells, and y only records a home row. When a fish bound to the instrument arrives in column x, before the glyph, the run of painted cells up from (x,y), at most height, maps linearly from low (one cell) to high (all) and sets argument arg of operator op in that fish's voice. No paint leaves it unchanged. The optional name says what the lane does. Arrival on ! or a trigger action applies at once, otherwise it glides over about 4 ms |
+| fish | Array of {id,x,y,dir,instrument?,rate?,stack?,registers?,drift?,wake?}. wake needs drift. On each play action such a fish exchanges the stated lane values of the square with those it took from the last square it played for that instrument, after the square has been read. The changes live in the running grid only. A fish with drift true has no instrument. It ignores glyphs, paint boundaries and every action except play and heading, and leaves edges and black at the angle it met them, or one sixteenth of a turn aside when head-on. dir is E,SE,S,SW,W,NW,N,NE or [across,down] in cells for any other angle. Instrument 0 or absent means unbound. rate defaults [1,1] |
 | stack, registers | Stack array bottom first. Registers array of [key,value] with unique keys. Values are integers, {"ratio":[n,d]} or {"fixedRaw":signedInt32} |
 | extensions | Optional object preserved verbatim as JSON data |
 

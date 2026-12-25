@@ -46,6 +46,9 @@ struct Cell {
     int p = 0;
     char g = ' ';
     Id action = 0;
+    // Values stacked in the square. The first is a stated height, which (geo h) reads in place
+    // of the shape's own. The rest are for lanes. Zero means nothing is stated.
+    array<uint8_t, 8> v{};
     bool operator==(const Cell &) const = default;
 };
 struct Body {
@@ -131,10 +134,26 @@ struct Grid {
         }
     }
 };
+// Rows of the grid that set one number of a sound. A bar's height in a column gives the value
+// while the part's fish is in that column. An empty column leaves the number as it was.
+struct Control {
+    Id op = 0;
+    int arg = 0;
+    int y = 0, h = 4, paint = 2; // y is the bottom row.
+    double low = 0, high = 1;
+    int slot = 0; // Zero reads painted rows. Otherwise the values are stacked in row y's squares.
+    string name{}; // What it does to the sound, in plain words. Optional.
+    pair<Id, int> key() const { return {op, arg}; }
+    double value(int height) const { return h < 2 ? high : low + (high - low) * (height - 1) / (h - 1); }
+    bool operator==(const Control &) const = default;
+};
 struct Ins {
     string name, expr;
     int anchor = -1;
     int patch = -1; // Top-left cell of the sound when it is shown on the grid.
+    int rows = 0;   // The sound continues in another column after this many rows.
+    vector<Control> lanes;
+    int steps = 0; // How many heights the sound tells apart. Worked out from expr.
 };
 struct V {
     int n = 0, d = 1;
@@ -198,6 +217,10 @@ struct Start {
     // Cells across and down for a slanted heading. Both are zero when d alone says where to go,
     // otherwise d holds the nearest of the four. Slip is how far the path lags the true line.
     int hx = 0, hy = 0, slip = 0;
+    // A drifting fish passes over notes, arrows and colours. Only play, heading and walls touch it.
+    bool drift = false;
+    // A drifting fish with a wake carries each square's lane values on to the next square it plays.
+    bool wake = false;
     void face(int to) {
         d = to;
         hx = hy = slip = 0;
@@ -223,6 +246,21 @@ struct Start {
         else
             for (; quarters > 0; quarters--)
                 aim(-hy, hx);
+    }
+    // Turns by sixteenths of a circle, clockwise when positive.
+    void veer(int by) {
+        static const int way[16][2] = {{1, 0},  {2, 1},   {1, 1},   {1, 2},   {0, 1},  {-1, 2}, {-1, 1}, {-2, 1},
+                                       {-1, 0}, {-2, -1}, {-1, -1}, {-1, -2}, {0, -1}, {1, -2}, {1, -1}, {2, -1}};
+        static const int straight[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+        double x = hx ? hx : straight[d][0], y = hx ? hy : straight[d][1], best = -2;
+        int at = 0;
+        for (int k = 0; k < 16; k++) {
+            double c = (x * way[k][0] + y * way[k][1]) / sqrt((x * x + y * y) * (way[k][0] * way[k][0] + way[k][1] * way[k][1]));
+            if (c > best + 1e-9)
+                best = c, at = k;
+        }
+        at = mod(at + by, 16);
+        aim(way[at][0], way[at][1]);
     }
     // The cell n steps on, or -1 past an edge. A step is one cell along the longer axis.
     int ahead(const Grid &g, int from, int n = 1) {

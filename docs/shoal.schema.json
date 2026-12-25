@@ -87,10 +87,19 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 4294967295
+              },
+              {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64
+                }
               }
             ],
             "minItems": 5,
-            "maxItems": 5
+            "maxItems": 6
           },
           "maxItems": 262144
         }
@@ -196,20 +205,76 @@
           },
           "patch": {
             "type": "array",
-            "prefixItems": [
-              {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 511
-              },
-              {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 511
-              }
-            ],
             "minItems": 2,
-            "maxItems": 2
+            "maxItems": 3,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 512
+            }
+          },
+          "lanes": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "op",
+                "arg",
+                "y",
+                "height",
+                "paint",
+                "low",
+                "high"
+              ],
+              "properties": {
+                "op": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4294967295
+                },
+                "arg": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1024
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 511
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 64
+                },
+                "paint": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 19
+                },
+                "low": {
+                  "type": "number",
+                  "minimum": -1000000.0,
+                  "maximum": 1000000.0
+                },
+                "high": {
+                  "type": "number",
+                  "minimum": -1000000.0,
+                  "maximum": 1000000.0
+                },
+                "slot": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 7
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 48
+                }
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -321,6 +386,14 @@
               "maxItems": 2
             },
             "maxItems": 256
+          },
+          "drift": {
+            "type": "boolean",
+            "default": false
+          },
+          "wake": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false
@@ -1559,6 +1632,105 @@
               ],
               "minItems": 2,
               "maxItems": 2
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "op",
+            "args"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "op": {
+              "const": "play"
+            },
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/operand"
+                    },
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4294967295
+                    }
+                  ]
+                },
+                {
+                  "$ref": "#/$defs/operand"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "op",
+            "args"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "op": {
+              "const": "cue"
+            },
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/operand"
+                }
+              ],
+              "minItems": 1,
+              "maxItems": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "id",
+            "op",
+            "args"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "op": {
+              "const": "meet"
+            },
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/operand"
+                }
+              ],
+              "minItems": 1,
+              "maxItems": 1
             }
           },
           "additionalProperties": false

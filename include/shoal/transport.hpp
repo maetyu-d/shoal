@@ -113,6 +113,10 @@ struct Transport {
         vector<V> top;
         vector<pair<int, V>> registers;
         int hx = 0, hy = 0;
+        Id ins = 0;
+        bool held = false;
+        U steered = 0, met = 0;
+        int steerWay = 0;
     };
     struct Inspection {
         U frame;
@@ -120,6 +124,9 @@ struct Transport {
         shared_ptr<const vector<int>> paint;
         vector<Reading> fish;
         map<pair<Id, int>, float> tuned;
+        U waked = 0;
+        shared_ptr<const vector<array<uint8_t, 8>>> values; // Only once a wake has changed something.
+        set<Id> visited;
     };
     bool inspectEnabled = false;
     deque<shared_ptr<const Inspection>> inspections;
@@ -139,13 +146,31 @@ struct Transport {
                 paint->push_back(c.p);
             s->paint = std::move(paint);
         }
-        s->tuned = e.tuned;
+        s->tuned = e.numbers();
+        s->visited = e.visited;
+        s->waked = e.waked;
+        if (e.waked) {
+            if (!inspections.empty() && inspections.back()->waked == e.waked && inspections.back()->revision == e.revision)
+                s->values = inspections.back()->values;
+            else {
+                auto values = make_shared<vector<array<uint8_t, 8>>>();
+                values->reserve(e.p.c.size());
+                for (auto &c : e.p.c)
+                    values->push_back(c.v);
+                s->values = std::move(values);
+            }
+        }
         s->fish.reserve(e.fish.size());
         for (auto &[id, f] : e.fish) {
             auto &r = s->fish.emplace_back(Reading{id, f.pos, f.d, f.in, f.gate, f.due, f.status,
                                                    float(e.meter(id, "mono").real())});
             r.hx = f.hx;
             r.hy = f.hy;
+            r.ins = f.ins;
+            r.held = f.held;
+            r.steered = f.steered;
+            r.met = f.met;
+            r.steerWay = f.steerWay;
             r.top.assign(f.stack.end() - min<size_t>(5, f.stack.size()), f.stack.end());
             for (int i = 0; i < 256 && r.registers.size() < 6; i++)
                 if (f.reg[i].n)

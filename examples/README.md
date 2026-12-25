@@ -10,16 +10,18 @@ Open Crosscurrent.shoal in Shoal and press Space. The demo build also includes F
 
 # Spring Tide
 
-A complete 64-bar piece in A minor at 120 bpm, about two minutes before it loops. Choose **File → Demo Spring Tide** or launch with `--song`. The grid is the sequencer. There are no hidden note lists except the arpeggio and shaker patterns.
+A piece in A minor at 120 bpm with twelve parts and no timeline. Choose **File → Demo Spring Tide** or launch with `--song`.
 
-* **Top rows: the timeline.** One row per part: kick, snare, hats, shaker, bass, pad, arp, lead A, lead B, pluck, crash, riser. One column is one bar. A slow fish walks each row and signals its part at the start of every four-bar phrase that is painted.
-* **Lower lanes: the notes.** One column is one sixteenth. A fish waits at the left edge for its cue, then plays the lane. A bar's height picks the pitch from the instrument's scale or chord list, its length sets how long the note holds, and `!` marks each start.
-* **To change a melody**, choose **Note** and drag. A bar's top changes its pitch, its right edge changes its length and its middle moves it. See [Editing notes](../docs/Keyboard.md#editing-notes).
-* **To change the arrangement**, add or clear a signal action on column 0, 4, 8 and so on of a timeline row. The paint there is only a guide.
-* **Right side and below: the sounds.** Every part's sound is on the grid. Scroll to zoom in and drag any number. See [Sounds on the grid](../docs/Keyboard.md#sounds-on-the-grid).
-* **Three fish play the sounds.** They cross the bass, arp and shaker, stepping one number each and jumping back. Those numbers turn yellow.
+Arrangement, notes and sound share one 44 x 40 field. Each part is a loop of notes, 2 to 4 bars round, and it owns every square it encloses: that inside is its sound. The four drum loops sit inside other loops, so a fish there plays both. Four fish drift across everything. A part plays while fish visit it, the square under a fish sets its filter, FM, echo and so on, and the melody turns the fish.
 
-A lane holds 61 of the 64 sixteenths. A jump then returns the fish for its next cue. The pad and bass duck when the kick plays, by reading its meter. Filters open over the song from eight-second sequences.
+* **To change a melody or a sound**, see [Loops and fields](../docs/Keyboard.md#loops-and-fields).
+* **To change the arrangement**, stop, choose **Fish** and aim a drifting fish elsewhere.
+* **The fish leave wakes**, so the sound inside each loop shifts as the piece goes on. When two fish meet they trade headings and the crash plays.
+* **To add a part of your own**, see [A new part in one step](../docs/Keyboard.md#a-new-part-in-one-step).
+
+The same start always gives the same performance.
+
+**SpringTideRows.shoal** is the earlier, fixed 64-bar song with a row per part and a bar-by-bar arrangement above. **SpringTideBands.shoal** is that song spread out, with separate rows for notes, lanes and sounds. Both are in the File menu.
 
 # Crosswinds
 

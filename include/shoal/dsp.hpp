@@ -159,6 +159,27 @@ struct Graph {
         nodes.emplace_back();
         Node z;
         z.begin = pos;
+        // (dial name value low high) is a number with a name and a range, which the grid can then play.
+        if (size_t after = pos + 1; source[pos] == '(' && (pos = after, skip(), source.compare(pos, 4, "dial") == 0) &&
+                                    pos + 4 < source.size() && isspace((unsigned char)source[pos + 4])) {
+            pos += 4;
+            Dial d{i, word()};
+            check(isalpha((unsigned char)d.name[0]) && d.name.size() <= 48, "E_SCHEMA a dial needs a name first, at " + to_string(pos));
+            skip();
+            z.begin = pos;
+            z.text = word();
+            z.value = number(z.text);
+            z.end = pos;
+            d.lowText = word(), d.highText = word();
+            d.low = exact(d.lowText), d.high = exact(d.highText);
+            skip();
+            check(pos < source.size() && source[pos] == ')', "E_SCHEMA a dial is (dial name value low high), at " + to_string(pos));
+            pos++;
+            dials.push_back(d);
+            nodes[i] = std::move(z);
+            return i;
+        } else
+            pos = z.begin;
         if (source[pos] == '(') {
             pos++;
             z.op = word();
@@ -181,8 +202,34 @@ struct Graph {
             z.text = word();
             if (isalpha((unsigned char)z.text[0]))
                 z.op = "field";
-            else {
-                auto s = z.text;
+            else
+                z.value = number(z.text);
+        }
+        z.end = pos;
+        nodes[i] = std::move(z);
+        return i;
+    }
+    struct Dial {
+        int node = -1;
+        string name, lowText, highText;
+        double low = 0, high = 1; // Kept exact, so a range reads the same here as in a file.
+    };
+    vector<Dial> dials;
+    const Dial *dial(int node) const {
+        for (auto &d : dials)
+            if (d.node == node)
+                return &d;
+        return nullptr;
+    }
+    static float number(const string &s) {
+        float value = float(exact(s));
+        check(isfinite(value));
+        return value;
+    }
+    static double exact(string s) {
+        double value = 0;
+        {
+            {
                 auto slash = s.find('/');
                 double divisor = 1;
                 if (slash != string::npos) {
@@ -201,15 +248,18 @@ struct Graph {
                 stream.imbue(locale::classic());
                 stream >> x;
                 check(!stream.fail() && stream.eof(), "E_TYPE " + s);
-                z.value = float(x / divisor);
-                check(isfinite(z.value));
+                value = x / divisor;
+                check(isfinite(value));
             }
         }
-        z.end = pos;
-        nodes[i] = std::move(z);
-        return i;
+        return value;
     }
     string print(int i = 0) const {
+        if (auto d = dial(i))
+            return "(dial " + d->name + " " + printed(i) + " " + d->lowText + " " + d->highText + ")";
+        return printed(i);
+    }
+    string printed(int i) const {
         auto &n = nodes.at(i);
         if (!n.text.empty()) {
             if (n.op == "field" || n.text.find('/') != string::npos)

@@ -17,7 +17,7 @@ inline void putCells(J &j, const Grid &g) {
     for (int i = 0; i < g.w * g.h; i++) {
         auto a = g.c[i];
         if (a != Cell{})
-            c.push_back({i % g.w, i / g.w, a.p, string(1, a.g), a.action});
+            c.push_back(cellJson(i % g.w, i / g.w, a));
     }
 }
 inline void upsert(J &array, Id id, J value) {
@@ -56,6 +56,23 @@ inline void draw(Grid &g, int first, int last, int color, string mode) {
             for (int x = l; x <= r; x++)
                 g.c[y * g.w + x].p = color;
 }
+// Drops lanes whose number has gone from the sound. Their bars stay as plain paint.
+inline int pruneLanes(J &j) {
+    int gone = 0;
+    for (auto &z : j["instruments"])
+        if (z.contains("lanes")) {
+            Graph g(z.at("expr").get<string>());
+            auto &v = z["lanes"];
+            for (size_t i = v.size(); i--;)
+                if (patch::leaf(g, Control{v[i].at("op").get<Id>(), v[i].at("arg").get<int>()}) < 0) {
+                    v.erase(i);
+                    ++gone;
+                }
+            if (v.empty())
+                z.erase("lanes");
+        }
+    return gone;
+}
 // Puts every sound that is not yet on the grid into free cells. Where there is no space the grid
 // grows past an edge that does not wrap, behind two black lines that act as the old edge did.
 inline int showSounds(J &j) {
@@ -66,6 +83,10 @@ inline int showSounds(J &j) {
     for (auto &[id, f] : p.starts)
         used[f.pos] = true;
     int w = p.w, h = p.h, added = 0;
+    for (auto &[id, z] : p.ins)
+        for (auto &c : z.lanes)
+            if (!c.slot)
+                fill_n(used.begin() + (c.y - c.h + 1) * w, c.h * w, true);
     auto claim = [&](int x, int y, const patch::Layout &plan, bool test) {
         for (int b = max(0, y - 1); b < min(h, y + plan.h + 1); b++)
             for (int a = max(0, x - 1); a < min(w, x + plan.w + 1); a++)
@@ -79,7 +100,7 @@ inline int showSounds(J &j) {
     for (auto &[id, z] : p.ins) {
         graphs.emplace(id, Graph(z.expr));
         if (z.patch >= 0)
-            claim(z.patch % w, z.patch / w, patch::layout(graphs.at(id), w - z.patch % w), false);
+            claim(z.patch % w, z.patch / w, patch::place(graphs.at(id), z.patch, w, z.rows).plan, false);
     }
     auto grow = [&](int nw, int nh, int wallX, int wallY) {
         check(nw <= 512 && nh <= 512, "The sounds do not fit in a 512 by 512 grid");

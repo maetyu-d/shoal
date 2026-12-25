@@ -120,3 +120,27 @@ A fish can now hold any heading from 1 to 512 cells across and down. `dir` accep
 
 ## Unreleased • Sounds on the grid
 Instruments can be shown and edited in grid cells through an optional `patch` position. `include/shoal/patch.hpp` derives the layout from the expression text, which stays the only source. New actions `tune` and `jump` let fish change numbers and loop. Spring Tide is now 147 x 103 with all twelve sounds on the grid. Without its three tuning fish it renders 136 seconds identically to the 64 x 70 version. The 13 other examples and fixtures match the previous engine exactly over 10 seconds of sound and 2 seconds of trace. Files that use these fields do not open in older builds. No speaker check.
+
+## Unreleased • Lanes
+An instrument may own lanes: painted rows whose bar heights set numbers of its sound, read by the fish that plays its notes. Spring Tide is now 147 x 146, one band per part with notes, lanes and sound on shared rows, 15 lanes in all. With lanes left out it renders 136 seconds identically to the 64 x 70 version. Fourteen earlier pieces match the previous engine exactly over 10 seconds of sound and 2 seconds of trace. Tests cover timing, gliding, block size, live drawing, fish that paint lanes, row insertion and file round trips. The three tuning fish were replaced by lanes. The `tune` action remains. No speaker check.
+
+## Unreleased • Layered squares
+A cell can carry eight stacked values: a stated height and seven lane slots. A sound can be shown one operator per cell in the same row. `notes::pack` converts rows of bars, lane rows and sound blocks to this form and removes empty rows. Spring Tide went from 147 x 146 to 65 x 24 cells and renders 136 seconds identically. New lanes are stacked, so inserting rows was removed. Fourteen earlier pieces match the previous engine exactly. Files with stacked values do not open in older builds. No speaker check.
+
+## Unreleased • Loops
+Notes, stacked lanes and sounds now follow a fish round any closed loop, corners included. Stacked lanes are read from the square the fish is on. `notes::bend` turns rows that jump back into rings of the same length. The 64-bar song renders 136 seconds identically after bending. The rows and spread-out versions remain as examples.
+
+## Unreleased • One field
+The inside of a loop is its sound. New action `play` lets a drifting fish keep a part going, set its numbers from the square it is on, and be turned by the pitch of the part's note. New action `cue` starts a loop on the beat. New fish property `drift`, and lanes may have names. Spring Tide is 54 x 40: twelve loops, their fields and five drifting fish, with no separate arrangement, clocks or waiting signals. Fourteen earlier pieces and both older versions of the song match the previous engine exactly. Unit tests cover steering, starts, values, walls, block size and files. The desktop self-test edits inside loops. No speaker check.
+
+## Unreleased • Wakes, meetings, new parts, export
+Fish property `wake` moves lane values along a drifting fish's route, in the running grid only. The app can write them into the document. Drifting fish that meet exchange headings, and new action `meet` starts a loop after a meeting. The canvas shows playing and queued loops, the values under each fish, steering and meetings. `notes::addLoop` and File → New part make a loop, its field and its fish in a selected rectangle. File → Export audio writes a WAV from a background thread. Fourteen earlier pieces and both older versions of the song match the previous engine exactly. No speaker check.
+
+## Unreleased • A loop owns what it encloses
+`notes::enclose` in `loops.hpp` finds each closed route and the cells inside it. The engine plays every enclosing loop when a drifting fish arrives, and holds loop fish at their start until visited, so `play` and `cue` squares are no longer needed. They remain valid. Loops nest and share a cell's seven values. Spring Tide went from 1540 action squares and 15 actions to 74 and 4, on a 44 x 40 grid with the drums nested. `addLoop` writes no actions inside and accepts a rectangle inside another loop. Pieces without drifting fish are unaffected: fourteen earlier pieces and both row versions of the song match exactly. No speaker check.
+
+## Unreleased • Projects as images
+Save writes a PNG of the grid with the project in an iTXt chunk, keyword `Shoal project`, and `load` accepts it in the app and `shoal_cli`. `png.hpp` checks the chunk's CRC. The app is the only writer, because it draws the picture. `.shoal` files are unchanged. Tests cover exact return, every truncation, damaged bytes and images without a project.
+
+## Unreleased • One notation
+Actions have a text form in `say.hpp`, used by Act in the editor, with instruments by name and shared actions found by content. `(dial name value low high)` in an expression is a number with a name and range. `decode` gives a matching lane that name and range, `notes::growDials` adds lanes for new dials, and `notes::setRange` writes a range back into the text. Spring Tide's 53 lanes are written as dials and render byte-identical to the version without. The JSON file form of actions is unchanged.

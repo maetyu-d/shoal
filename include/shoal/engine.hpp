@@ -1,5 +1,6 @@
 #pragma once
 #include "patch.hpp"
+#include "loops.hpp"
 namespace shoal {
 
 struct Fish : Start {
@@ -20,6 +21,13 @@ struct Fish : Start {
     string op = "continue";
     Geo geo;
     map<int, int> visits;
+    bool held = false;      // Waiting for its cue.
+    U steered = 0, met = 0; // When a note last turned it, and when it last met another fish.
+    int steerWay = 0;
+    U seenMeetings = 0;
+    set<Id> near;
+    map<Id, array<uint8_t, 8>> carried; // What its wake holds, for each part.
+    map<pair<Id, int>, float> dials; // Numbers set by the lanes this fish has crossed.
     V pop() {
         check(!stack.empty(), "E_STACK");
         auto a = stack.back();
@@ -54,6 +62,7 @@ struct Engine {
         for (auto &[id, z] : p.ins)
             graphs.emplace(id, Graph(z.expr, hz));
         placePatches();
+        own = notes::enclose(p);
         for (auto &[id, z] : p.starts) {
             nextId = max(nextId, U(id) + 1);
             auto &f = fish[id];
@@ -152,6 +161,17 @@ struct Engine {
         f.captured = f.cell.action ? p.actions.at(f.cell.action) : Action{};
         f.in = f.d;
         f.op = f.from < 0 ? "continue" : boundary(p.c[f.from].p, f.cell.p);
+        if (f.drift) {
+            f.op = "continue";
+            f.cell.g = ' ';
+            if (f.captured.op != "play" && f.captured.op != "heading") { // Loops it is inside are played in the action phase.
+                f.cell.action = 0;
+                f.captured = {};
+            }
+            f.body = -1;
+            meetOthers(f);
+            return;
+        }
         int b = p.label[f.pos];
         if (b >= 0 && b != f.body) {
             auto &g = f.geo = p.bodies[b].geo;
@@ -166,6 +186,158 @@ struct Engine {
             g["v"] = f.visits[b]++;
         }
         f.body = b;
+        if (f.cell.v[0])
+            f.geo["h"] = f.cell.v[0];
+        if (f.ins && !p.ins.at(f.ins).lanes.empty())
+            readLanes(f, f.pos, f.cell.g == '!' || f.captured.op == "trigger");
+    }
+    // Takes the values a square states, for the sound this fish plays.
+    void readLanes(Fish &f, int at, bool fresh) {
+        auto v = voices.find(f.id);
+        bool sounding = v != voices.end() && v->second.id == f.ins;
+        for (auto &c : p.ins.at(f.ins).lanes) {
+            int h = c.slot ? patch::level(p, c, at) : patch::height(p, c, at % p.w);
+            if (!h)
+                continue;
+            float value = float(c.value(h));
+            f.dials[c.key()] = value;
+            if (!sounding)
+                continue;
+            int leaf = patch::leaf(v->second.active, c);
+            if (leaf < 0)
+                continue;
+            // A new note starts on its own value. A held one glides there.
+            if (fresh) {
+                v->second.glide.erase(leaf);
+                v->second.active.tune(leaf, value);
+            } else if (v->second.active.nodes[leaf].value != value)
+                v->second.glide[leaf] = value;
+        }
+    }
+    // A fish inside a part's field: the square shapes the sound, and the part's note steers the fish.
+    void play(Fish &f, Id part, int middle) {
+        check(p.ins.count(part), "E_VOICE");
+        visited.insert(part);
+        int note = 0;
+        for (auto &[id, z] : fish)
+            if (z.ins == part && z.status != "dead" && id != f.id) {
+                for (auto &c : p.ins.at(part).lanes)
+                    if (c.slot) {
+                        readLanes(z, f.pos, false);
+                        break;
+                    }
+                if (!note && z.cell.p >= 2 && z.gate)
+                    note = z.cell.v[0] ? z.cell.v[0] : z.geo.count("h") ? z.geo.at("h") : 0;
+            }
+        if (note && middle && note != middle) {
+            f.steerWay = note > middle ? 1 : -1;
+            f.veer(f.steerWay);
+            f.steered = frame + 1;
+        }
+        if (f.wake)
+            drag(f, part);
+    }
+    // The wake: the square takes the values the fish picked up on the last one, and gives its own.
+    U waked = 0;
+    void drag(Fish &f, Id part) {
+        auto &here = p.c[f.pos].v;
+        auto it = f.carried.find(part);
+        if (it == f.carried.end()) {
+            f.carried[part] = here;
+            return;
+        }
+        for (auto &c : p.ins.at(part).lanes)
+            if (c.slot && here[c.slot]) {
+                auto &held = it->second[c.slot];
+                if (held && held != here[c.slot])
+                    ++waked;
+                if (held)
+                    swap(held, here[c.slot]);
+                else
+                    held = here[c.slot];
+            }
+    }
+    // Two drifting fish that come within a square of each other trade headings.
+    U meetings = 0;
+    void meetOthers(Fish &f) {
+        for (auto &[id, o] : fish) {
+            if (id == f.id || !o.drift || o.status == "dead")
+                continue;
+            bool close = abs(o.pos % p.w - f.pos % p.w) <= 1 && abs(o.pos / p.w - f.pos / p.w) <= 1;
+            if (close && !f.near.count(id)) {
+                f.near.insert(id);
+                o.near.insert(f.id);
+                swap(f.d, o.d);
+                swap(f.hx, o.hx);
+                swap(f.hy, o.hy);
+                swap(f.slip, o.slip);
+                f.met = o.met = frame + 1;
+                ++meetings;
+                emit(f, "meet", to_string(id), f.stack);
+            } else if (!close && f.near.count(id)) {
+                f.near.erase(id);
+                o.near.erase(f.id);
+            }
+        }
+    }
+    set<Id> visited; // Parts a fish has swum through since they last started.
+    notes::Owned own; // What each loop encloses.
+    bool inside(Id part) const {
+        for (auto &[id, f] : fish) {
+            if (f.status == "dead" || !f.drift)
+                continue;
+            if (ranges::count(own.at[f.pos], part))
+                return true;
+            if (!p.c[f.pos].action)
+                continue;
+            auto &a = p.actions.at(p.c[f.pos].action);
+            if (a.op == "play" && a.args[0].kind == "reference" && a.args[0].reference == part)
+                return true;
+        }
+        return false;
+    }
+    // A loop with a drifting fish about waits at its first square for a visit, then starts on the bar.
+    bool selfStarts(const Fish &f) const {
+        if (!own.drifting || f.drift || f.captured.op == "sync" || f.captured.op == "cue" || f.captured.op == "meet")
+            return false;
+        auto it = own.home.find(f.id);
+        return it != own.home.end() && it->second == f.pos;
+    }
+    // Waits for the next whole count of steps, and goes on if a fish has been in this part's field.
+    // With meeting set it goes on if two drifting fish have met since it last did.
+    void cue(Fish &f, int steps, bool meeting = false) {
+        check(f.ins, "E_VOICE");
+        check(steps > 0 && steps <= 4096, "E_RANGE cue");
+        U num = U(fs) * 60 * steps, den = U(p.bpm) * p.units, k = frame * den / num;
+        while (k * num / den < frame)
+            ++k;
+        bool now = k * num / den == frame;
+        bool wanted = now && (meeting ? meetings != f.seenMeetings : inside(f.ins) || visited.count(f.ins));
+        f.held = !wanted;
+        if (wanted) {
+            f.seenMeetings = meetings;
+            if (!meeting)
+                visited.erase(f.ins);
+        } else {
+            k += now;
+            f.gate = false;
+            f.status = "sleeping";
+            f.phase = 1; // Asks again on waking.
+        }
+        f.due = k * num / den;
+        f.frac = Id(((k * num % den) << 32) / den);
+    }
+    // Every number that differs from the text, as heard now.
+    map<pair<Id, int>, float> numbers() const {
+        auto out = tuned;
+        for (auto &[id, f] : fish)
+            if (f.ins && f.status != "dead")
+                for (auto &[key, value] : f.dials) {
+                    auto &g = graphs.at(f.ins);
+                    if (int i = patch::leaf(g, Control{key.first, key.second}); i >= 0)
+                        out[{f.ins, i}] = value;
+                }
+        return out;
     }
     // Sounds shown on the grid, and the numbers fish have changed since the run began.
     map<Id, patch::Placed> patches;
@@ -174,7 +346,7 @@ struct Engine {
         patches.clear();
         for (auto &[id, z] : p.ins)
             if (z.patch >= 0)
-                patches[id] = patch::place(graphs.at(id), z.patch, p.w);
+                patches[id] = patch::place(graphs.at(id), z.patch, p.w, z.rows);
     }
     void tune(Fish &f, double step, double low, double high) {
         check(isfinite(step) && low <= high && abs(low) <= 1e6 && abs(high) <= 1e6, "E_RANGE tune");
@@ -207,6 +379,22 @@ struct Engine {
             f.bridge = false;
             f.phase = 0;
             return;
+        }
+        if (f.drift) { // Walls send it back at the angle it came. A head-on fish leaves a little aslant.
+            Start next = f;
+            int i = next.ahead(p, f.pos);
+            auto wall = [&](int at) { return at < 0 || p.c[at].p == 1; };
+            if (wall(i)) {
+                static const int dx[] = {1, 0, -1, 0}, dy[] = {0, 1, 0, -1};
+                int x = f.hx ? f.hx : dx[f.d], y = f.hx ? f.hy : dy[f.d];
+                bool side = x && wall(p.at(f.pos % p.w + (x > 0 ? 1 : -1), f.pos / p.w));
+                bool end = y && wall(p.at(f.pos % p.w, f.pos / p.w + (y > 0 ? 1 : -1)));
+                if (!side && !end)
+                    side = end = true;
+                f.aim(side ? -x : x, end ? -y : y);
+                if (!f.hx)
+                    f.veer(1);
+            }
         }
         for (int k = 0; k < 4; k++) {
             Start way;
@@ -340,6 +528,7 @@ struct Engine {
                 wake(f);
         }
         p = std::move(next);
+        own = notes::enclose(p);
         revision++;
     }
     void wake(Fish &f) {
@@ -497,6 +686,7 @@ struct Engine {
             if (f.ins != id) {
                 f.trig = false;
                 f.ins = id;
+                f.dials.clear();
                 emit(f, "bind", to_string(id), f.stack);
             }
         } else if (op == "trigger" || op == "!")
@@ -541,6 +731,10 @@ struct Engine {
             f.face((op == "|") + 2 * (pop().n != 0));
         else if (op.size() == 1 && string(">v<^").find(op) < 4)
             f.face(int(string(">v<^").find(op)));
+        else if (op == "play")
+            play(f, reference(), arg(1));
+        else if (op == "cue" || op == "meet")
+            cue(f, arg(0), op == "meet");
         else if (op == "tune")
             tune(f, v[0].real(), v[1].real(), v[2].real());
         else if (op == "jump") {
@@ -632,7 +826,8 @@ struct Engine {
         }
         while (f.status == "ready") {
             // Collapse neutral travel only when no observer or continuation can distinguish it.
-            if (!trace && !one && !p.travel.n && f.phase == 0 && p.c[f.pos] == Cell{} &&
+            if (!trace && !one && !p.travel.n && !f.drift && f.phase == 0 && p.c[f.pos] == Cell{} &&
+                (!f.ins || p.ins.at(f.ins).lanes.empty()) &&
                 credits < 4096 && total < 65536) {
                 ++credits;
                 ++total;
@@ -665,6 +860,26 @@ struct Engine {
                     }
                     break;
                 case 2:
+                    if (selfStarts(f)) {
+                        cue(f, 16);
+                        if (f.held) {
+                            phase = "action";
+                            op = "cue";
+                            break;
+                        }
+                        emit(f, "action", "cue", before);
+                    }
+                    if (f.drift && !own.at[f.pos].empty()) {
+                        bool said = f.captured.op == "play" && f.captured.args[0].kind == "reference";
+                        for (Id part : own.at[f.pos])
+                            if (!said || f.captured.args[0].reference != part)
+                                play(f, part, own.middle.at(part));
+                        if (!f.cell.action) {
+                            charge();
+                            phase = "action";
+                            op = "play";
+                        }
+                    }
                     if (f.cell.action) {
                         charge();
                         auto &a = f.captured;
@@ -707,6 +922,7 @@ struct Engine {
         U reported = 0;
         Id id = 0;
         int fade = 0, length = 64;
+        map<int, float> glide;
         Stereo last{};
         double squares = 0;
         float peak = 0;
@@ -769,6 +985,10 @@ struct Engine {
             v.old = std::move(v.active);
             v.fade = v.length = length;
         }
+        for (auto &[key, value] : f.dials)
+            if (int i = patch::leaf(fresh, Control{key.first, key.second}); i >= 0)
+                fresh.tune(i, value);
+        v.glide.clear();
         v.active = std::move(fresh);
         v.id = f.ins;
     }
@@ -797,6 +1017,13 @@ struct Engine {
                 v.fade = v.length = 64;
             }
             auto read = [&](Id who, const string &k) { return meter(who ? who : id, k); };
+            if (!v.glide.empty() && frame % 16 == 0)
+                erase_if(v.glide, [&](auto &g) {
+                    float now = v.active.nodes[g.first].value, next = now + (g.second - now) * .25f;
+                    bool there = abs(g.second - next) <= 1e-3f * max(abs(g.second), 1e-3f);
+                    v.active.tune(g.first, there ? g.second : next);
+                    return there;
+                });
             Stereo s = v.id ? v.active.process(fs, p, f, read) : Stereo{};
             if (v.active.resets && !(v.active.resets & (v.active.resets - 1)) &&
                 v.active.resets != v.reported) {
@@ -835,6 +1062,8 @@ struct Engine {
                 next.c[i].g = p.c[i].g;
             if (before.c[i].action == after.c[i].action)
                 next.c[i].action = p.c[i].action;
+            if (before.c[i].v == after.c[i].v)
+                next.c[i].v = p.c[i].v;
         }
         vector<Id> changing;
         size_t bytes = 0;
@@ -859,6 +1088,24 @@ struct Engine {
                 erase_if(tuned, [id = id](auto &t) { return t.first.first == id; });
         graphs = std::move(compiled);
         placePatches();
+        for (auto &[id, f] : fish) {
+            if (!f.ins || f.dials.empty())
+                continue;
+            // Without its lane a number returns to the one in the text.
+            auto &lanes = p.ins.at(f.ins).lanes;
+            erase_if(f.dials, [&](auto &d) {
+                if (any_of(lanes.begin(), lanes.end(), [&](auto &c) { return c.key() == d.first; }))
+                    return false;
+                auto v = voices.find(id);
+                int i = patch::leaf(graphs.at(f.ins), Control{d.first.first, d.first.second});
+                if (i >= 0 && v != voices.end() && v->second.id == f.ins &&
+                    v->second.active.source == graphs.at(f.ins).source) {
+                    v->second.glide.erase(i);
+                    v->second.active.tune(i, graphs.at(f.ins).nodes[i].value);
+                }
+                return true;
+            });
+        }
         for (Id id : changing)
             activate(fish.at(id), voices.at(id), 128);
         if (!fish.empty()) {

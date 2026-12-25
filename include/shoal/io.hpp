@@ -1,5 +1,6 @@
 #pragma once
-#include "dsp.hpp"
+#include "patch.hpp"
+#include "png.hpp"
 #include <nlohmann/json.hpp>
 #include <fstream>
 #include <chrono>
@@ -65,7 +66,8 @@ inline Action parseAction(const J &a) {
         {"yield", 0},   {"sample", 2},  {"until", 4}, {"sync", 1},   {"signal", 1},  {"spawn", 1},
         {"send", 2},    {"recv", 0},    {"paint", 3}, {"erase", 2},  {"hue", 3},     {"invert", 2},
         {"move", 4},    {"clone", 4},   {"turn", 3},  {"mirror", 3}, {"grow", 2},    {"shrink", 2},
-        {"die", 0},     {"heading", 2}, {"tune", 3}, {"jump", 2}};
+        {"die", 0},     {"heading", 2}, {"tune", 3}, {"jump", 2},
+        {"play", 2},    {"cue", 1},     {"meet", 1}};
     Action r{a.at("op")};
     check(arities.count(r.op) && a.at("args").size() == arities.at(r.op), "E_ARITY " + r.op);
     for (auto &v : a.at("args")) {
@@ -73,7 +75,7 @@ inline Action parseAction(const J &a) {
         Arg b;
         bool sample = r.op == "until" || r.op == "sample";
         if (i == 0 &&
-            (sample || ((r.op == "bind" || r.op == "send" || r.op == "sync" || r.op == "signal") &&
+            (sample || ((r.op == "bind" || r.op == "send" || r.op == "sync" || r.op == "signal" || r.op == "play") &&
                         v.is_number_integer()))) {
             b.kind = "reference";
             b.reference = Id(num(v, sample ? 0 : 1, UINT32_MAX));
@@ -173,7 +175,7 @@ inline Project decode(const J &j) {
         for (size_t index = 0; index < g.at("cells").size(); ++index) {
             auto &a = g.at("cells").at(index);
             where = "/grid/cells/" + to_string(index);
-            check(a.is_array() && a.size() == 5);
+            check(a.is_array() && (a.size() == 5 || a.size() == 6));
             int i = pos(a[0], a[1]);
             string v = a[3];
             Id id = num(a[4]);
@@ -182,12 +184,17 @@ inline Project decode(const J &j) {
                   "E_SCHEMA /grid/cells");
             check(a[2].is_number_integer() && a[2] >= 0 && a[2] <= 19, "E_PAINT /grid/cells");
             p.c[i] = {int(num(a[2], 0, 19)), v[0], id};
+            if (a.size() == 6) {
+                check(a[5].is_array() && a[5].size() <= p.c[i].v.size(), "E_SCHEMA values");
+                for (size_t k = 0; k < a[5].size(); k++)
+                    p.c[i].v[k] = uint8_t(num(a[5][k], 0, 64));
+            }
         }
         where = "/instruments";
         for (size_t index = 0; index < j.at("instruments").size(); ++index) {
             auto &a = j.at("instruments").at(index);
             where = "/instruments/" + to_string(index);
-            fields(a, "id name expr anchor patch");
+            fields(a, "id name expr anchor patch lanes");
             Id id = num(a.at("id"), 1);
             check(!p.ins.count(id) && p.ins.size() < 256);
             Ins z{a.at("name"), a.at("expr")};
@@ -199,18 +206,47 @@ inline Project decode(const J &j) {
             }
             if (a.contains("patch")) {
                 auto &v = a.at("patch");
-                check(v.size() == 2);
+                check(v.size() == 2 || v.size() == 3);
                 z.patch = pos(v[0], v[1]);
+                if (v.size() == 3)
+                    z.rows = num(v[2], 1, 512);
             }
             where += "/expr";
             Graph graph(z.expr);
+            z.steps = patch::steps(graph);
+            if (a.contains("lanes")) {
+                auto &lanes = a.at("lanes");
+                check(lanes.is_array() && lanes.size() <= 64, "E_SCHEMA lanes");
+                set<pair<Id, int>> keys;
+                for (auto &v : lanes) {
+                    fields(v, "op arg y height paint low high slot name");
+                    Control c{Id(num(v.at("op"), 1)), int(num(v.at("arg"), 0, 1024)), int(num(v.at("y"), 0, p.h - 1)),
+                              int(num(v.at("height"), 1, 64)), int(num(v.at("paint"), 2, 19)),
+                              v.at("low").get<double>(), v.at("high").get<double>()};
+                    if (v.contains("slot"))
+                        c.slot = num(v.at("slot"), 0, 7);
+                    if (v.contains("name"))
+                        c.name = v.at("name").get<string>();
+                    check(c.name.size() <= 48, "E_SCHEMA lane name");
+                    check((c.slot || c.y - c.h + 1 >= 0) && abs(c.low) <= 1e6 && abs(c.high) <= 1e6, "E_RANGE lane");
+                    check(keys.insert(c.key()).second, "E_SCHEMA two lanes set one number");
+                    int leaf = patch::leaf(graph, c);
+                    check(leaf >= 0, "E_TYPE this lane has no number to set");
+                    if (auto d = graph.dial(leaf)) { // What the sound's own text says comes first.
+                        c.name = d->name;
+                        c.low = d->low, c.high = d->high;
+                        check(abs(c.low) <= 1e6 && abs(c.high) <= 1e6, "E_RANGE lane");
+                    }
+                    z.lanes.push_back(c);
+                }
+            }
             p.ins[id] = z;
         }
         where = "/fish";
         for (size_t index = 0; index < j.at("fish").size(); ++index) {
             auto &a = j.at("fish").at(index);
             where = "/fish/" + to_string(index);
-            fields(a, "id x y dir instrument rate stack registers");
+            fields(a, "id x y dir instrument rate stack registers drift wake");
             Id id = num(a.at("id"), 1);
             int i = pos(a.at("x"), a.at("y"));
             Id ins = a.contains("instrument") ? num(a.at("instrument")) : 0;
@@ -219,6 +255,10 @@ inline Project decode(const J &j) {
             p.starts[id] = {id, i, 0, ins};
             auto &z = p.starts[id];
             readHeading(a.at("dir"), z);
+            z.drift = a.value("drift", false);
+            check(!z.drift || !ins, "E_SCHEMA a drifting fish has no instrument of its own");
+            z.wake = a.value("wake", false);
+            check(!z.wake || z.drift, "E_SCHEMA only a drifting fish leaves a wake");
             if (a.contains("stack")) {
                 auto &st = a.at("stack");
                 check(st.is_array() && st.size() <= 1024);
@@ -241,7 +281,7 @@ inline Project decode(const J &j) {
             }
         }
         for (auto &[id, a] : p.actions)
-            if (a.op == "bind" && a.args[0].kind == "reference")
+            if ((a.op == "bind" || a.op == "play") && a.args[0].kind == "reference")
                 check(p.ins.count(a.args[0].reference), "E_VOICE /actions");
         where = "/instruments";
         p.rebuild();
@@ -249,6 +289,18 @@ inline Project decode(const J &j) {
     } catch (const exception &e) {
         throw SourceError(where, e.what());
     }
+}
+inline J cellJson(int x, int y, const Cell &a) {
+    J c = {x, y, a.p, string(1, a.g), a.action};
+    size_t n = a.v.size();
+    while (n && !a.v[n - 1])
+        --n;
+    if (n) {
+        c.push_back(J::array());
+        for (size_t k = 0; k < n; k++)
+            c[5].push_back(int(a.v[k]));
+    }
+    return c;
 }
 inline J canonical(J j) {
     auto p = decode(j);
@@ -296,7 +348,7 @@ inline J canonical(J j) {
     for (int i = 0; i < p.w * p.h; i++) {
         auto a = p.c[i];
         if (a != Cell{})
-            c.push_back({i % p.w, i / p.w, a.p, string(1, a.g), a.action});
+            c.push_back(cellJson(i % p.w, i / p.w, a));
     }
     for (string k : {"actions", "fish", "instruments"})
         if (j.contains(k))
@@ -307,9 +359,17 @@ inline J canonical(J j) {
 inline J load(filesystem::path path) {
     ifstream f(path, ios::binary);
     check(bool(f), "E_IO open");
-    check(filesystem::file_size(path) <= 16777216);
+    auto size = filesystem::file_size(path);
+    check(size <= 4 * 16777216u, "E_IO file exceeds 64 MiB");
+    string bytes(size, '\0');
+    f.read(bytes.data(), streamsize(size));
+    check(size_t(f.gcount()) == size, "E_IO read");
+    check(!bytes.starts_with("\xff\xd8"), "A JPEG image cannot hold a Shoal project. Open the original PNG.");
+    if (png::is(bytes)) // A picture with its project inside.
+        bytes = png::extract(bytes);
+    check(bytes.size() <= 16777216, "E_IO project exceeds 16 MiB");
     vector<set<string>> keys;
-    auto j = J::parse(f, [&](int d, J::parse_event_t e, J &v) {
+    auto j = J::parse(bytes, [&](int d, J::parse_event_t e, J &v) {
         check(d < 128);
         using E = J::parse_event_t;
         if (e == E::object_start)
@@ -323,11 +383,16 @@ inline J load(filesystem::path path) {
     decode(j);
     return j;
 }
-inline void save(filesystem::path path, J j) {
+// With a PNG picture given, the project is saved inside it.
+inline void save(filesystem::path path, J j, const string &picture = {}) {
     auto bytes = canonical(j).dump(2) + "\n";
     auto tmp = path;
     tmp += ".tmp." + to_string(chrono::steady_clock::now().time_since_epoch().count());
     check(bytes.size() <= 16777216, "E_IO project exceeds 16 MiB");
+    if (!picture.empty())
+        bytes = png::embed(picture, canonical(j).dump());
+    else
+        check(path.extension() != ".png", "E_IO only the Shoal app can draw an image. Use a .shoal name here");
     check(!filesystem::exists(tmp), "E_IO temporary path");
     try {
         ofstream f(tmp, ios::binary);

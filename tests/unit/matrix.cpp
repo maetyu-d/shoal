@@ -1,3 +1,4 @@
+#include <cstring>
 #include <shoal/nesting.hpp>
 #include <shoal/edit.hpp>
 #include <shoal/engine.hpp>
@@ -14,7 +15,7 @@ template <class Fn> void rejects(Fn f) {
     throw runtime_error("expected failure");
 }
 void noteTests() {
-    auto j = load("../../examples/SpringTide.shoal");
+    auto j = load("../../examples/SpringTideBands.shoal");
     auto p = decode(j);
     auto lane = [&](Id id) { return notes::read(p, id); };
     size_t counts[] = {16, 9, 31, 61, 20, 4, 4, 11, 19, 15, 1, 1};
@@ -274,8 +275,537 @@ void patchTests() {
     auto both = load("../../examples/Crosswinds.shoal");
     rejects([&] { showSounds(both); });
 }
+// A loop of 28 squares round an open field, one held note, and one fish that drifts east.
+static J blankField() {
+    J cells = J::array(), acts = {{{"id", 1}, {"op", "play"}, {"args", {1, 3}}},
+                                  {{"id", 2}, {"op", "cue"}, {"args", {4}}},
+                                  {{"id", 3}, {"op", "release"}, {"args", J::array()}}};
+    int w = 9, h = 7;
+    vector<pair<int, int>> way;
+    for (int x = 0; x < w - 1; x++)
+        way.push_back({x, 0});
+    for (int y = 0; y < h - 1; y++)
+        way.push_back({w - 1, y});
+    for (int x = w - 1; x > 0; x--)
+        way.push_back({x, h - 1});
+    for (int y = h - 1; y > 0; y--)
+        way.push_back({0, y});
+    rotate(way.begin(), way.begin() + 2, way.end());
+    for (int k = 0; k < int(way.size()); k++) {
+        auto [x, y] = way[k];
+        string g = x == 0 && y == 0 ? ">" : x == w - 1 && y == 0 ? "v" : x == w - 1 && y == h - 1 ? "<" : x == 0 && y == h - 1 ? "^" : k == 1 ? "!" : " ";
+        cells.push_back({x, y, k > 0 && k < 26 ? 8 : 0, g, k == 0 ? 2 : k == 26 ? 3 : 0, {k > 0 && k < 26 ? 3 : 0}});
+    }
+    for (int y = 1; y < h - 1; y++)
+        for (int x = 1; x < w - 1; x++)
+            cells.push_back({x, y, 0, " ", 1, {0, 8}});
+    return {{"schema", "shoal"}, {"version", 1}, {"settings", {{"travel", {1, 1}}, {"bpm", 120}}},
+            {"grid", {{"width", w}, {"height", h}, {"wrapX", false}, {"wrapY", false}, {"cells", cells}}},
+            {"actions", acts},
+            {"instruments", {{{"id", 1}, {"name", "One"}, {"expr", "(out@1 (mul@2 (wave 220) 0.5))"},
+                              {"lanes", {{{"op", 2}, {"arg", 1}, {"y", 0}, {"height", 8}, {"paint", 4}, {"low", 1}, {"high", 8}, {"slot", 1}}}}}}},
+            {"fish", {{{"id", 1}, {"x", 2}, {"y", 0}, {"dir", "E"}, {"instrument", 1}},
+                      {{"id", 9}, {"x", 1}, {"y", 3}, {"dir", "E"}, {"drift", true}}}}};
+}
+void laneTests() {
+    // A constant sound makes the lane's value audible directly.
+    auto j = blank(12, 12);
+    j["settings"]["travel"] = {1, 1};
+    j["instruments"] = J::array({J{{"id", 1}, {"name", "T"}, {"expr", "(out@1 (mul@2 (gate@3) 0.5))"},
+                                   {"lanes", J::array({J{{"op", 2}, {"arg", 1}, {"y", 5}, {"height", 4}, {"paint", 3},
+                                                         {"low", .25}, {"high", 1}}})}}});
+    j["fish"] = J::array({J{{"id", 1}, {"x", 0}, {"y", 0}, {"dir", "E"}, {"instrument", 1}}});
+    auto cells = J::array({J{1, 0, 8, "!", 0}});
+    auto bar = [&](int x, int h) {
+        for (int k = 0; k < h; k++)
+            cells.push_back({x, 5 - k, 3, " ", 0});
+    };
+    bar(1, 1);
+    bar(3, 4);
+    bar(4, 2);
+    j["grid"]["cells"] = cells;
+    auto levels = [&](Engine &e, int count) {
+        vector<float> v;
+        vector<Stereo> buf(6000);
+        for (int k = 0; k < count; k++) {
+            e.render(buf);
+            v.push_back(buf[5000].l * 8);
+        }
+        return v;
+    };
+    auto near = [](const vector<float> &a, const vector<float> &b) {
+        check(a.size() == b.size());
+        for (size_t i = 0; i < a.size(); i++)
+            check(abs(a[i] - b[i]) < 2e-3, "Lane level " + to_string(i) + " " + to_string(a[i]));
+    };
+    Engine e(decode(j));
+    near(levels(e, 6), {0, .25f, .25f, 1, .5f, .5f}); // Column 2 is empty and holds.
+    check(!e.failed && e.numbers().size() == 1 && e.tuned.empty());
+    // The first sample of a note already has its value.
+    Engine first(decode(j));
+    vector<Stereo> all(12000);
+    first.render(all);
+    check(abs(all[6001].l * 8 - .25f) < 1e-5, "Note starts on its value");
+    // Steps glide without a jump, and block size does not matter.
+    Engine whole(decode(j)), pieces(decode(j));
+    vector<Stereo> x(48000), y(48000);
+    whole.render(x);
+    for (size_t i = 0, n = 1; i < y.size(); i += n, n = n % 97 + 1)
+        pieces.render(span(y).subspan(i, min(n, y.size() - i)));
+    for (size_t i = 0; i < x.size(); i++) {
+        check(x[i].l == y[i].l, "Lane block size");
+        if (i > 6100)
+            check(abs(x[i].l - x[i - 1].l) * 8 < .2, "Lane step");
+    }
+    // Drawing while it plays. Removing the lane brings the written number back.
+    auto compiled = [](const Project &q) {
+        map<Id, Graph> m;
+        for (auto &[id, z] : q.ins)
+            m.emplace(id, Graph(z.expr));
+        return m;
+    };
+    auto before = e.p, after = before;
+    notes::setBar(after, after.ins.at(1).lanes[0], 7, 4);
+    check(patch::height(after, after.ins.at(1).lanes[0], 7) == 4);
+    e.edit(before, after, compiled(after));
+    near(levels(e, 2), {.5f, 1});
+    before = e.p;
+    after = before;
+    after.ins.at(1).lanes.clear();
+    e.edit(before, after, compiled(after));
+    near(levels(e, 1), {.5f});
+    check(e.numbers().empty(), "Lane gone");
+    // A fish that paints is composing the sound.
+    auto live = j;
+    live["actions"] = J::array({J{{"id", 1}, {"op", "paint"}, {"args", {5, 5, 5}}}});
+    live["grid"]["cells"].push_back({0, 9, 0, " ", 1});
+    live["fish"].push_back({{"id", 2}, {"x", 0}, {"y", 9}, {"dir", "E"}});
+    Engine painter(decode(live));
+    near(levels(painter, 6), {0, .25f, .25f, 1, .5f, .25f});
+    // Files.
+    save("lane-round-trip.tmp", j);
+    check(decode(load("lane-round-trip.tmp")).ins.at(1).lanes == decode(j).ins.at(1).lanes, "Lanes saved");
+    filesystem::remove("lane-round-trip.tmp");
+    for (auto [key, value] : {pair{"op", J(9)}, pair{"arg", J(0)}, pair{"y", J(1)}, pair{"paint", J(1)}, pair{"high", J(1e9)}}) {
+        auto bad = j;
+        bad["instruments"][0]["lanes"][0][key] = value;
+        rejects([&] { decode(bad); });
+    }
+    auto twice = j;
+    twice["instruments"][0]["lanes"].push_back(j["instruments"][0]["lanes"][0]);
+    rejects([&] { decode(twice); });
+    auto pruned = j;
+    pruned["instruments"][0]["expr"] = "(out@1 (gate@3))";
+    check(pruneLanes(pruned) == 1 && decode(pruned).ins.at(1).lanes.empty(), "Prune");
+    // Packing stacks every layer and changes nothing that is heard.
+    for (string name : {"SpringTideBands", "SpringTideRows"}) {
+        auto wide = load("../../examples/" + name + ".shoal"), small = wide;
+        int packed = notes::pack(small);
+        check(packed == (name == "SpringTideRows" ? 0 : 12) && decode(small).h == 24, "Pack " + name);
+        check(!notes::pack(small), "Packed once");
+        if (!packed)
+            continue;
+        Engine one(decode(wide)), two(decode(small));
+        vector<Stereo> m(480000), n(480000);
+        one.render(m);
+        two.render(n);
+        for (size_t i = 0; i < m.size(); i++)
+            check(m[i].l == n[i].l && m[i].r == n[i].r, "Packed sound");
+        auto q = decode(small);
+        for (auto &[id, f] : q.starts)
+            if (f.ins) {
+                auto a = notes::read(decode(wide), id), b = notes::read(q, id);
+                check(a && b && b->packed && a->notes == b->notes, "Packed notes");
+                // Moving a note leaves the lanes where they are.
+                auto edited = small;
+                auto v = b->notes;
+                v.pop_back();
+                if (v.empty())
+                    continue;
+                notes::write(edited, q, *b, v);
+                auto after = decode(edited);
+                for (int x = 0; x < q.w; x++)
+                    for (int k = 1; k < 8; k++)
+                        check(after.c[b->y * q.w + x].v[k] == q.c[b->y * q.w + x].v[k], "Lane values stay");
+                check(notes::read(after, id)->notes == v, "Packed edit");
+            }
+        save("pack-round-trip.tmp", small);
+        check(decode(load("pack-round-trip.tmp")).c == q.c, "Packed file");
+        filesystem::remove("pack-round-trip.tmp");
+    }
+    // Bending rows into loops keeps every note, lane and moment.
+    {
+        auto rows = load("../../examples/SpringTideRows.shoal"), bent = rows;
+        check(notes::bend(bent) == 24, "Bend");
+        auto was = decode(rows), now = decode(bent);
+        Engine one(was), two(now);
+        vector<Stereo> m(480000), n(480000);
+        one.render(m);
+        two.render(n);
+        for (size_t i = 0; i < m.size(); i++)
+            check(m[i].l == n[i].l && m[i].r == n[i].r, "Bent sound");
+        auto again = bent;
+        rejects([&] { notes::bend(again); });
+        check(again == bent, "A refused bend changes nothing");
+    }
+    // Random edits on loops read back as written, and leave arrows, waits and lanes alone.
+    {
+        auto pond = load("../../examples/SpringTide.shoal");
+        mt19937 dice(4);
+        int loops = 0, edits = 0;
+        for (auto &[id, f] : decode(pond).starts) {
+            auto j = pond;
+            for (int round = 0; f.ins && round < 25; round++) {
+                auto p = decode(j);
+                auto lane = notes::read(p, id);
+                check(lane && lane->loop(), "Loop");
+                loops += !round;
+                auto v = lane->notes;
+                auto &n = v[dice() % v.size()];
+                n.x += int(dice() % 5) - 2;
+                n.len += int(dice() % 5) - 2;
+                n.h += int(dice() % 5) - 2;
+                if (!notes::fits(*lane, notes::cleared(p, *lane), v))
+                    continue;
+                notes::write(j, p, *lane, v);
+                auto after = decode(j);
+                auto back = notes::read(after, id);
+                check(back && back->path == lane->path && back->notes.size() == v.size(), "Loop edit");
+                sort(v.begin(), v.end(), [](auto &a, auto &b) { return a.x < b.x; });
+                for (size_t k = 0; k < v.size(); k++)
+                    check(back->notes[k].x == v[k].x && back->notes[k].len == v[k].len && back->notes[k].h == v[k].h &&
+                              back->notes[k].release == v[k].release, "Loop edit read back");
+                for (int i : lane->path) {
+                    auto a = notes::bed(p, p.c[i]), b = notes::bed(after, after.c[i]);
+                    check(a.g == b.g && a.v == b.v && a.action == b.action, "Loop bed");
+                }
+                edits++;
+            }
+        }
+        check(loops == 12 && edits > 60, "Loop edits " + to_string(edits));
+        // The field keeps going, and block size changes nothing.
+        Engine e(decode(pond)), small(decode(pond));
+        vector<Stereo> out(96000), other(96000);
+        for (int k = 0; k < 12; k++) {
+            e.render(out);
+            if (k < 3) {
+                for (size_t at = 0; at < other.size(); at += 1777)
+                    small.render(span(other).subspan(at, min<size_t>(1777, other.size() - at)));
+                for (size_t n = 0; n < out.size(); n++)
+                    check(out[n].l == other[n].l && out[n].r == other[n].r, "Field block size");
+            }
+        }
+        check(!e.failed && !e.clipped, "Field plays");
+    }
+    // One loop with a field inside it: a drifting fish starts it, shapes it and is turned by its notes.
+    {
+        auto make = [](int height, int middle) {
+            J j = blankField();
+            for (auto &c : j["grid"]["cells"])
+                if (c[2] == 8)
+                    c[5][0] = height;
+            j["actions"][0]["args"][1] = middle;
+            return j;
+        };
+        auto swim = [&](int height, int middle) {
+            Engine e(decode(make(height, middle)));
+            vector<Stereo> out(6000);
+            for (int k = 0; k < 3; k++)
+                e.render(out);
+            return e;
+        };
+        auto same = swim(3, 3), high = swim(5, 3), low = swim(1, 3), off = swim(5, 0);
+        check(!same.failed && same.fish.at(9).hx == 0 && same.fish.at(9).d == 0, "The middle note leaves a fish straight");
+        check(off.fish.at(9).hx == 0 && off.fish.at(9).d == 0, "No middle, no turning");
+        check(high.fish.at(9).hx && high.fish.at(9).hy > 0, "High notes turn right");
+        check(low.fish.at(9).hx && low.fish.at(9).hy < 0, "Low notes turn left");
+        check(same.fish.at(1).pos != decode(make(3, 3)).starts.at(1).pos, "A visit starts the loop");
+        check(abs(same.fish.at(1).dials.begin()->second - 8.f) < 1e-4f, "The square under the fish sets the number");
+        auto lonely = make(3, 3);
+        lonely["fish"].erase(1);
+        Engine e(decode(lonely));
+        vector<Stereo> out(48000);
+        e.render(out);
+        check(!e.failed && e.fish.at(1).pos == decode(lonely).starts.at(1).pos, "Nobody inside, nobody plays");
+        check(all_of(out.begin(), out.end(), [](auto &s) { return !s.l && !s.r; }), "Silence without a fish");
+        auto bad = make(3, 3);
+        bad["fish"][1]["instrument"] = 1;
+        rejects([&] { decode(bad); });
+        bad = make(3, 3);
+        bad["actions"][0]["args"][0] = 7;
+        rejects([&] { decode(bad); });
+        check(canonical(canonical(make(3, 3))) == canonical(make(3, 3)) && canonical(make(3, 3))["fish"][1]["drift"] == true, "Field file");
+    }
+    // A wake carries each square's value on to the next one played, and loses nothing.
+    {
+        auto j = blankField();
+        int n = 0;
+        for (auto &c : j["grid"]["cells"])
+            if (c[4] == 1)
+                c[5][1] = 1 + n++ % 8;
+        j["fish"][1]["wake"] = true;
+        j["actions"][0]["args"][1] = 0;
+        auto before = decode(j);
+        Engine e(before), plain(decode(blankField()));
+        vector<Stereo> out(6000);
+        for (int k = 0; k < 40; k++)
+            e.render(out), plain.render(out);
+        multiset<int> was, now;
+        int moved = 0;
+        for (int i = 0; i < int(before.c.size()); i++) {
+            was.insert(before.c[i].v[1]);
+            now.insert(e.p.c[i].v[1]);
+            moved += before.c[i].v[1] != e.p.c[i].v[1];
+        }
+        now.erase(now.find(0)); // One value is in the fish's keeping, and a copy of its first square stays behind.
+        now.insert(e.fish.at(9).carried.at(1)[1]);
+        check(e.waked && moved > 3 && !plain.waked && plain.p.c == decode(blankField()).c, "A wake moves values");
+        auto bad = blankField();
+        bad["fish"][1].erase("drift");
+        bad["fish"][1]["wake"] = true;
+        rejects([&] { decode(bad); });
+        check(canonical(j)["fish"][1]["wake"] == true, "Wake in the file");
+    }
+    // Two drifting fish that meet trade headings, and a part waiting on a meeting starts.
+    {
+        auto j = blankField();
+        j["fish"].push_back({{"id", 10}, {"x", 7}, {"y", 3}, {"dir", "W"}, {"drift", true}});
+        j["actions"][0]["args"][1] = 0;
+        j["actions"][1]["op"] = "meet";
+        Engine e(decode(j));
+        vector<Stereo> out(6000);
+        e.render(out);
+        check(!e.meetings && e.fish.at(1).held, "Not met yet");
+        for (int k = 0; k < 3; k++)
+            e.render(out);
+        check(e.meetings == 1 && e.fish.at(9).d == 2 && e.fish.at(10).d == 0, "Meeting fish trade headings");
+        for (int k = 0; k < 4; k++)
+            e.render(out);
+        check(e.meetings == 1 && !e.fish.at(1).held && e.fish.at(1).pos != decode(j).starts.at(1).pos, "A meeting starts the part");
+        auto alone = blankField();
+        alone["actions"][1]["op"] = "meet";
+        Engine quiet(decode(alone));
+        for (int k = 0; k < 16; k++)
+            quiet.render(out);
+        check(quiet.fish.at(1).held && !quiet.meetings, "One fish meets nobody");
+    }
+    // A new part made in one step plays, and refuses squares that are taken.
+    {
+        J j = {{"schema", "shoal"}, {"version", 1}, {"grid", {{"width", 40}, {"height", 24}, {"cells", J::array()}}},
+               {"instruments", J::array()}, {"fish", J::array()}};
+        J like = J::parse(R"J({"name": "Tone", "expr": "(out@1 (mul@2 (mul@3 (wave 220) 0.5) (env (gate) 0.01 0.1)))",
+            "lanes": [{"op": 3, "arg": 1, "y": 0, "height": 8, "paint": 4, "low": 0, "high": 1, "slot": 1}]})J");
+        Id one = notes::addLoop(j, 1, 1, 12, 8, like, {1});
+        auto p = decode(j);
+        auto lane = notes::read(p, 1);
+        check(one == 1 && lane && lane->loop() && lane->path.size() == 36 && lane->notes.size() > 4 && lane->notes[0].release, "New loop");
+        check(notes::field(p, 1).size() == 60 && p.starts.at(2).drift && p.starts.at(2).wake && p.travel.n == 1, "New field and fish");
+        Id two = notes::addLoop(j, 14, 1, 9, 9, like, {});
+        check(two == 2 && decode(j).starts.size() == 3 && decode(j).ins.at(2).name == "Tone 2", "A second loop");
+        auto full = j;
+        rejects([&] { notes::addLoop(full, 10, 4, 8, 8, like, {1}); });
+        rejects([&] { notes::addLoop(full, 30, 1, 4, 8, like, {1}); });
+        rejects([&] { notes::addLoop(full, 30, 18, 12, 8, like, {1}); });
+        Engine e(decode(j));
+        vector<Stereo> out(48000 * 4);
+        e.render(out);
+        check(!e.failed && !e.fish.at(1).held && any_of(out.begin(), out.end(), [](auto &s) { return s.l != 0; }), "New loops play");
+    }
+    // A loop owns what it encloses, with nothing placed inside. Loops inside loops are played together.
+    {
+        J j = {{"schema", "shoal"}, {"version", 1}, {"grid", {{"width", 30}, {"height", 20}, {"cells", J::array()}}},
+               {"instruments", J::array()}, {"fish", J::array()}};
+        J like = J::parse(R"J({"name": "Tone", "expr": "(out@1 (mul@2 (mul@3 (wave 220) 0.5) (env (gate) 0.01 0.1)))",
+            "lanes": [{"op": 3, "arg": 1, "y": 0, "height": 8, "paint": 4, "low": 0, "high": 1, "slot": 1}]})J");
+        notes::addLoop(j, 1, 1, 20, 14, like, {1});
+        notes::addLoop(j, 6, 4, 8, 6, like, {1});
+        auto p = decode(j);
+        check(p.actions.empty() || none_of(p.actions.begin(), p.actions.end(), [](auto &a) { return a.second.op == "play" || a.second.op == "cue"; }),
+              "Nothing is placed to join a loop to its inside");
+        auto own = notes::enclose(p);
+        check(own.at[p.at(3, 3)] == vector<Id>{1} && own.at[p.at(8, 6)] == vector<Id>{2, 1} && own.at[p.at(6, 5)] == vector<Id>{1} &&
+                  own.at[p.at(1, 5)].empty() && own.at[p.at(25, 5)].empty() && own.drifting,
+              "Enclosed squares");
+        check(p.ins.at(1).lanes[0].slot != p.ins.at(2).lanes[0].slot, "A loop inside takes a free number");
+        check(notes::field(p, 2).size() == 24 && notes::field(p, 1).size() == 18 * 12, "Fields follow the loops");
+        // The only drifting fish starts inside both.
+        j["fish"][1]["x"] = 8;
+        j["fish"][1]["y"] = 6;
+        j["fish"][1]["dir"] = "E";
+        j["fish"][1].erase("wake");
+        Engine e(decode(j));
+        vector<Stereo> out(6000);
+        e.render(out);
+        check(!e.fish.at(1).held && !e.fish.at(3).held, "One fish plays both loops");
+        for (int k = 0; k < 20; k++)
+            e.render(out);
+        check(!e.failed && !e.fish.at(1).held && !e.fish.at(3).held, "Both start on the bar after a visit");
+        // Outside every loop nothing starts.
+        j["fish"][1]["x"] = 25;
+        j["fish"][1]["dir"] = "S";
+        Engine quiet(decode(j));
+        for (int k = 0; k < 20; k++)
+            quiet.render(out);
+        check(quiet.visited.empty() && quiet.fish.at(1).held && quiet.fish.at(3).held, "Unvisited loops wait");
+        // With no drifting fish at all, loops simply play.
+        j["fish"].erase(1);
+        Engine plain(decode(j));
+        for (int k = 0; k < 8; k++)
+            plain.render(out);
+        check(!plain.fish.at(1).held && plain.fish.at(1).pos != decode(j).starts.at(1).pos, "Loops alone play at once");
+    }
+    // A project inside a PNG comes back exactly, and damage is always noticed.
+    {
+        auto pixel = string(png::signature) + png::chunk("IHDR", string("\0\0\0\1\0\0\0\1\x08\0\0\0\0", 13)) + png::chunk("IEND", "");
+        check(png::crc("IEND") == 0xae426082u, "PNG checksum");
+        auto text = canonical(blankField()).dump();
+        auto whole = png::embed(pixel, text);
+        check(png::extract(whole) == text && png::embed(whole, text) == whole, "Project in an image");
+        check(png::extract(png::embed(whole, "{}")) == "{}", "Only the newest project stays");
+        rejects([&] { png::extract(pixel); });
+        rejects([&] { png::extract("not an image"); });
+        for (size_t n = 0; n < whole.size(); n++)
+            rejects([&] { png::extract(string_view(whole).substr(0, n)); });
+        auto at = whole.find(text);
+        for (size_t n = 0; n < text.size(); n += 7) {
+            auto bad = whole;
+            bad[at + n] ^= 1;
+            rejects([&] { png::extract(bad); });
+        }
+        auto path = filesystem::temp_directory_path() / "shoal-matrix-image.png";
+        save(path, blankField(), pixel);
+        check(canonical(load(path)) == canonical(blankField()), "Load an image");
+        filesystem::remove(path);
+        rejects([&] { save(path, blankField()); });
+        check(!filesystem::exists(path), "No text under an image name");
+    }
+    // What a square does can be written as text, the way a sound is, and comes back the same.
+    {
+        int seen = 0;
+        for (auto dir : {"../../examples", "."})
+            for (auto &f : filesystem::directory_iterator(dir)) {
+                if (f.path().extension() != ".shoal")
+                    continue;
+                auto j = load(f.path());
+                auto p = decode(j);
+                for (auto &a : j.value("actions", J::array())) {
+                    auto text = say::write(p.actions.at(a.at("id")), p);
+                    auto back = say::read(text, p);
+                    auto first = parseAction(a), second = parseAction(back);
+                    bool same = first.op == second.op && first.args.size() == second.args.size();
+                    for (size_t k = 0; same && k < first.args.size(); k++) {
+                        auto &x = first.args[k], &y = second.args[k];
+                        same = x.kind == y.kind && x.key == y.key && x.reference == y.reference && x.value.n == y.value.n && x.value.d == y.value.d && x.value.type == y.value.type;
+                    }
+                    check(same && say::write(second, p) == text, "Action text " + text);
+                    ++seen;
+                }
+            }
+        check(seen > 60, "Actions in the examples");
+        auto p = decode(load("../../examples/SpringTide.shoal"));
+        auto args = [&](string s) { return say::read(s, p).at("args").dump(); };
+        check(args("(cue 128)") == "[128]" && args("cue 128") == "[128]" && args("(wait 1/2)") == R"([{"ratio":[1,2]}])", "Numbers");
+        check(args("(play Bass 4)") == "[5,4]" && args("(play \"lead a\" 6)") == "[8,6]" && args("(bind 3)") == "[3]", "Parts by name");
+        check(args("(push depth)") == R"([{"geo":"depth"}])" && args("(push (geo depth))") == args("(push depth)") && args("(push (reg 3))") == R"([{"reg":3}])" &&
+                  args("(push pop)") == R"([{"pop":true}])" && args("(until 0 mono gt 100)") == R"([0,"mono","gt",100])" && args("(mirror 1 2 x)") == R"([1,2,"x"])",
+              "Words");
+        check(say::write(p.actions.at(500), p) == "(meet 64)" && say::write(parseAction(J{{"op", "play"}, {"args", {8, 6}}}), p) == "(play \"Lead A\" 6)", "Written");
+        for (string bad : {"(cue)", "(cue 16", "(play Nobody 4)", "(wait 0.5)", "(frobnicate 1)", "", "(16 cue)", "(push (tap 3))", "(cue 16 16)"})
+            rejects([&] { say::read(bad, p); });
+        J j = load("../../examples/SpringTide.shoal");
+        size_t count = j["actions"].size();
+        check(say::place(j, say::read("(meet 64)", p)) == 500 && j["actions"].size() == count && say::place(j, say::read("(cue 32)", p)) == 501 && j["actions"].size() == count + 1,
+              "Squares that do the same share one action");
+    }
+    // A dial names a number in a sound and gives its range. The sound itself is unchanged by it.
+    {
+        Graph plain("(out@1 (mul@2 (wave 220) 0.5))"), dial("(out@1 (mul@2 (wave 220) (dial level 0.5 0 1)))");
+        check(dial.nodes.size() == plain.nodes.size() && dial.dials.size() == 1 && dial.dials[0].name == "level" && dial.nodes[dial.dials[0].node].value == .5f,
+              "A dial is its number");
+        check(Graph(dial.print()).print() == dial.print() && dial.print().find("(dial level 0.5 0 1)") != string::npos, "Dials print");
+        check(Graph(nest::replace(dial, dial.dials[0].node, "0.25")).print().find("(dial level 0.25 0 1)") != string::npos, "A dial keeps its wrapper when its value changes");
+        for (string bad : {"(out (dial 0.5 0 1))", "(out (dial level 0.5 0))", "(out (dial level x 0 1))", "(out (dial level 0.5 0 1 2))", "(out (dial level (wave 1) 0 1))"})
+            rejects([&] { Graph g(bad); });
+        // Written in a part's sound, a dial gets squares of its own, and the two stay in step.
+        J j = J{{"schema", "shoal"}, {"version", 1}, {"grid", {{"width", 30}, {"height", 20}, {"cells", J::array()}}}, {"instruments", J::array()}, {"fish", J::array()}};
+        J like = J::parse(R"J({"name": "Tone", "expr": "(out@1 (mul@2 (mul@3 (wave 220) 0.5) (env (gate) 0.01 0.1)))"})J");
+        notes::addLoop(j, 1, 1, 12, 8, like, {});
+        auto before = decode(j);
+        check(before.ins.at(1).lanes.empty(), "No lanes yet");
+        Engine was(before);
+        j["instruments"][0]["expr"] = "(out@1 (mul@2 (mul@3 (wave (dial pitch 220 110 440)) (dial level 0.5 0.2 0.9)) (env (gate) 0.01 0.1)))";
+        Engine with(decode(j));
+        vector<Stereo> x(24000), y(24000);
+        was.render(x), with.render(y);
+        check(!memcmp(x.data(), y.data(), x.size() * sizeof(Stereo)) && any_of(x.begin(), x.end(), [](auto &s) { return s.l != 0; }), "A dial alone changes no sound");
+        check(notes::growDials(j) == 2 && notes::growDials(j) == 0, "Dials get lanes once");
+        auto p = decode(j);
+        auto &lanes = p.ins.at(1).lanes;
+        check(lanes.size() == 2 && lanes[0].name == "pitch" && lanes[0].low == 110 && lanes[0].high == 440 && lanes[1].name == "level" &&
+                  lanes[0].slot != lanes[1].slot && lanes[0].slot && j["instruments"][0]["lanes"][1]["high"] == .9,
+              "Lanes from dials");
+        notes::setRange(j["instruments"][0], 1, .1, 1);
+        check(j["instruments"][0]["expr"].get<string>().find("(dial level 0.5 0.1 1)") != string::npos && decode(j).ins.at(1).lanes[1].low == .1, "A new range is written in the sound");
+        check(canonical(canonical(j)) == canonical(j) && canonical(j)["instruments"][0]["expr"].get<string>().find("(dial pitch 220 110 440)") != string::npos, "Dials in the file");
+        rejects([&] { Graph g("(out (dialect 1))"); });
+    }
+    // Drifting fish leave walls at an angle and never settle along one.
+    for (int d = 0; d < 24; d++) {
+        J j = {{"schema", "shoal"}, {"version", 1}, {"settings", {{"travel", {1, 1}}}},
+               {"grid", {{"width", 23}, {"height", 11}, {"wrapX", false}, {"wrapY", false}, {"cells", J::array()}}},
+               {"instruments", J::array()},
+               {"fish", {{{"id", 1}, {"x", d % 23}, {"y", d % 2 * 10}, {"dir", d % 3 ? "E" : "W"}, {"drift", true}}}}};
+        Engine e(decode(j), 8000);
+        set<int> rows;
+        vector<Stereo> out(1000);
+        for (int k = 0; k < 400; k++) {
+            e.render(out);
+            check(!e.failed && e.fish.at(1).status != "blocked", "Drift");
+            rows.insert(e.fish.at(1).pos / 23);
+        }
+        check(rows.size() >= 9, "Drift finds the middle");
+    }
+    // Projects whose fish turn, or without rows of notes, are left alone.
+    for (string name : {"Crosswinds", "Crosscurrent", "Undertow"}) {
+        auto other = load("../../examples/" + name + ".shoal"), before = other;
+        check(!notes::pack(other) && other == before, "Leave " + name);
+    }
+    for (auto values : {J{65}, J{-1}, J::array({1, 1, 1, 1, 1, 1, 1, 1, 1}), J("x")}) {
+        auto bad = blank(4, 4);
+        bad["grid"]["cells"].push_back({0, 0, 2, " ", 0, values});
+        rejects([&] { decode(bad); });
+    }
+    // Adding lanes to a full song moves what is below and changes no sound.
+    auto song = load("../../examples/SpringTide.shoal");
+    auto was = decode(song);
+    Id part = 0;
+    int leaf = -1;
+    for (auto &[id, z] : was.ins) {
+        Graph g(z.expr);
+        for (int i = 0; i < int(g.nodes.size()) && leaf < 0; i++) {
+            auto key = patch::address(g, i);
+            if (patch::tunable(g, i) && none_of(z.lanes.begin(), z.lanes.end(), [&](auto &c) { return c.key() == key; }))
+                leaf = i, part = id;
+        }
+    }
+    auto grown = song;
+    auto lane = notes::addLane(grown, part, leaf);
+    auto now = decode(grown);
+    check(now.ins.at(part).lanes.size() == was.ins.at(part).lanes.size() + 1 && now.h >= was.h, "Lane added");
+    auto [a, b] = notes::span(now, part);
+    for (int c = a; c < b; c++)
+        check(!patch::height(now, lane, c), "Lane starts empty");
+    rejects([&] { notes::addLane(grown, part, leaf); });
+    Engine one(was), two(now);
+    vector<Stereo> m(144000), n(144000);
+    one.render(m);
+    two.render(n);
+    for (size_t i = 0; i < m.size(); i++)
+        check(m[i].l == n[i].l && m[i].r == n[i].r, "An empty lane is silent");
+}
 int main() {
     noteTests();
+    laneTests();
     patchTests();
     headingTests();
     using namespace nest;

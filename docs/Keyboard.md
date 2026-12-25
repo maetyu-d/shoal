@@ -23,7 +23,7 @@ The row under the main buttons shows one project in four ways. Ctrl replaces Com
 * **Back and Forward** (`<` and `>` on the left, Command+[ and Command+]) retrace your steps, including the zoom, scroll position and selected node.
 * **The part list** on the right works in every view. It scrolls the canvas to the part, opens its sound in Nest, or filters Trace to its fish. Command+Up and Command+Down step through the parts.
 * **Double-click a shape** in Look to open its sound. Any note works. Other shapes work if their paint matches the anchor of exactly one part. In Nest, Escape returns to the canvas.
-* **Fit** (0) shows the whole grid.
+* **Fit** (0) shows the whole grid. Press it again to go closer to the current part. Shift with scroll moves across and Alt with scroll moves up and down.
 * **Unapplied sound edits are kept** when you change part or view, and the part list marks them. They are not in the saved file until you choose Apply instrument. Shoal asks before discarding them.
 
 ## Aiming fish in any direction
@@ -48,7 +48,7 @@ Double-click a bar to return it to its usual size, or choose File → Reset pane
 
 ## Sounds on the grid
 
-Choose **File → Put sounds on the grid** to lay every instrument out in ordinary cells beside the notes. Spring Tide opens this way. Each row is one operator, indented under the one it feeds. Numbers are white boxes. A small coloured square is an input that continues on a row below.
+Choose **File → Put sounds on the grid** to lay every instrument out in ordinary cells beside the notes. Demo Spring Tide, spread out opens this way. Each row is one operator, indented under the one it feeds. Numbers are white boxes. A small coloured square is an input that continues on a row below.
 
 With **Look** or **Note** chosen:
 
@@ -65,9 +65,124 @@ One drag is one undo entry and works while playing. Scroll to zoom toward the po
 
 Where there is no room the grid grows past an edge that does not wrap, behind two black lines, so fish keep their old paths. A grid that wraps both ways cannot grow. **File → Take sounds off the grid** removes the display and keeps the sounds.
 
+## Several layers in one square
+
+In a packed row or a loop each square can hold a note, up to seven lane values and one operator of the part's sound. Demo Spring Tide, in rows opens this way. **File → Pack each part into one row** does the same to a project laid out in rows of notes. It sounds the same and Undo spreads it out again.
+
+| In the square | Shows |
+|---|---|
+| Coloured fill | The note. Its level is the pitch, and a dark left edge marks the start |
+| Line across | A lane: how one number of the sound changes from step to step |
+| Strip at the bottom | One operator of the sound. A small corner marks a number that has a lane |
+
+With **Look**, click a square and the panel lists everything in it. Drag any value there up or down. Then:
+
+* **Draw a lane**: drag from the upper part of a square, up or down for the level and along for more steps. The highlighted lane is the one drawn. Click another in the panel to switch.
+* **Choose an operator**: click the strip. Double-click opens it in Nest.
+* **Right-click** the upper part for the lanes, or the strip to give one of its numbers a lane.
+
+With **Note**, the whole square is the note. Drag up or down for pitch, sideways to move it, and either end for its length.
+
+Packing needs one fish per part and a plain row of notes. Empty rows are removed only when no fish turns and no action uses grid positions that would shift.
+
+## Loops and fields
+
+A part does not have to run left to right. If its fish follows arrows back to its first square, the whole way round is one phrase. A longer loop is a longer phrase. **Notes and lanes follow the loop.** Drag along it, corners included. On the upright sides, along is up and down, so drag right to raise a pitch or level and left to lower it. Arrows turn the fish at corners. A ring marks the square where it waits for its turn.
+
+**A loop owns every square it encloses.** That one rule joins notes to sound. Nothing is placed inside to connect them. In Spring Tide a few drifting fish, drawn larger, roam the whole grid. While one is inside a loop:
+
+* **The part plays.** Its loop goes round again at the next bar if a fish has been inside since it last started. With no drifting fish on the grid, loops simply play.
+* **The square under the fish sets the sound.** Colour depth is one number, such as drive or detune, and the label names it. The size of the dot is a second number. Where the fish swims is how the sound moves.
+* **The melody steers the fish.** A note above the middle of the part's range turns it right, a lower note turns it left. A rest leaves it straight. Changing a melody therefore changes where fish go and which parts come next.
+
+**Loops can sit inside loops.** A fish inside the inner one plays both at once, so parts layer by where you draw them. In Spring Tide the kick sits inside the bass, and the hats inside the arp. The inner loop's colours are drawn over the outer one's. To edit the outer part's values on a shared square, right-click it and choose **Edit Bass here**. A square holds seven values in all, shared by the loops round it.
+
+With **Look**, click a square inside a loop to see what it sets. Then:
+
+* **Spread a value**: drag from a square in any direction. The squares you cross take its value.
+* **Set one square**: drag its value in the panel, or press Comma and Period.
+* **Add a number**: right-click and choose **Let fish play another number here**, then drag across some squares. A part can have seven lanes in all.
+* **Move the fish**: press Stop, choose **Fish** and drag from one to aim it elsewhere. A new fish placed inside a loop with instrument 0 drifts too.
+
+To build one by hand, place an arrow glyph at each corner so the way round closes, give the part a fish on it, and paint notes with `!`. Add a fish with instrument 0 anywhere, which drifts. That is all. Two optional extras remain in **Act**: **Start on the beat** on a loop's first square makes it wait longer than a bar (`cue [128]` is eight bars), and **Play a part from here** lets a square outside a loop play it.
+
+### Tools and buttons
+
+The tool column shows five tools: **Look**, **Note**, **Paint**, **Place** and **Select**. Three of them open into a group when chosen:
+
+* **Paint** opens Pen, Rect, Fill, Erase and Pick.
+* **Place** opens Glyph, Act and Fish.
+* **Select** opens Move, Copy, Turn and Flip, which act on the selection.
+
+The top bar keeps File, Play, Stop, Undo, Redo and Mute. **More** holds Step once, Run to the next event, Silence everything and reset, and the side panel switch. Keyboard shortcuts are unchanged.
+
+### Layout
+
+The window is laid out on columns 48 wide. Every top button is two columns, tools and arrows are one, and the side panel is a whole number of columns that the part chooser above it spans exactly. File, Undo and Redo sit on the left, Play, Stop and Mute in the middle of the window, and More on the right. A piece smaller than the canvas sits in its middle. Dragging the side panel's edge moves it one column at a time.
+
+### While it plays
+
+The status line at the bottom right shows whether it is playing, the time, the bar and the level. It mentions sound dropouts only if there have been any. Labels on the grid never cover each other: part names come first, then what each fish is setting, then the names of values where there is room.
+
+* **A solid frame** marks a loop that is going round. **A dashed frame** marks one that a fish has visited and that starts on its next beat.
+* **A label beside each drifting fish** names the values it is setting at that moment.
+* **An orange line and arc** flash when a note turns a fish. The line runs from the note to the fish.
+* **An orange ring** spreads when two fish meet. They trade headings.
+
+### Wakes and meetings
+
+A drifting fish with a **wake** carries each square's values on to the next square it plays, so the sound inside a loop slowly shifts along the routes the fish take. Stop puts everything back. To keep the changes instead, choose **File → Keep what the fish changed**, while it plays or just after Stop. Undo restores the old values. To give a fish a wake, choose **Fish**, add the word `wake` to the end of its line and press Apply. Remove the word to take it away.
+
+Two drifting fish **meet** when they come within one square of each other. They trade headings. A loop whose first square holds `meet [64]` in place of `cue` starts at the next 64 steps after any meeting. In Spring Tide that is the crash.
+
+### A new part in one step
+
+Choose **Select** and drag over empty squares, at least 5 by 5. Then choose **File → New part in the selected rectangle** and pick **Plucked string** or **Like** one of your parts. Shoal draws the loop with a starter melody, fills the inside with its sound, connects them, and adds a drifting fish if the grid has none. Press Play. Then use **Note** for the melody, click inside to shape the sound, and open the part in **Nest** to change the sound itself. Stop first. The longer the way round, the longer the phrase.
+
+### One way of writing
+
+Everything you write uses the same brackets: the first word says what to do, the rest are its values.
+
+**What a square does.** Choose **Act**, click a square, type and press Apply. The list above the box fills in common ones.
+
+| You type | The square |
+|---|---|
+| `(cue 16)` | holds a loop until the next 16 steps after a fish visits |
+| `(meet 64)` | holds it until fish have met |
+| `(play Bass 4)` | plays the part called Bass from outside its loop |
+| `(heading 2 1)` | sends a fish two across for each one down |
+| `(wait 1/2)` | waits half a step |
+| `(push depth)` | puts a measurement of the shape under the fish on its stack |
+
+Parts are called by name. Put a name with a space in quotes, as in `(play "Lead A" 6)`. The outer brackets are optional. Squares that say the same thing share one action, so there are no action numbers to keep track of. Mistakes are explained in plain words and change nothing.
+
+**A number the grid can play.** In a sound, wrap a number as `(dial drive 1.5 0.8 3)`: its name, its value, then the lowest and highest values the grid may set. On Apply the dial gets squares of its own, and you draw it with Look as before. A dial alone does not change the sound. Setting a range from the grid rewrites the dial, so the sound's text is always the full description. Removing the wrapper leaves the lane in place.
+
+### Projects as images
+
+**Save** and **Save As** write a new project as a PNG picture of its grid. The whole project is stored inside the picture, so **File → Open** brings it back exactly, sounds included. End the name with `.shoal` to save plain project text instead. A project opened from a `.shoal` file keeps that format until you choose Save As.
+
+The picture shows the project as written, not what the fish have changed while playing. Send the original file when you share it. Apps that resize an image, turn it into a JPEG or re-save it usually remove the project, and only the picture is left. Shoal tells you if that has happened.
+
+### Export audio
+
+**File → Export audio...** records the piece from its start to a WAV file. Enter the length in seconds and choose where to save. The status line shows progress, and you can keep working meanwhile. It records the saved state of the grid, not what the fish have changed in the current run.
+
+**File → Bend rows into loops** turns a project made of rows into loops of the same length. It sounds the same and Undo straightens it. Stop first. It works only when every row jumps back to its start and nothing else is on the grid.
+
+## Lanes: composing the sound
+
+A lane sets one number of a sound, step by step. The fish that plays the notes reads both, so each step can have its own filter, decay or echo.
+
+* **Add one**: right-click a number and choose to give it a lane. It is stacked in the squares of the part's notes, so it needs no space and works while playing. Nothing changes until you draw.
+* **Draw**: with Look, drag along the notes. Comma and Period change the value at the cursor. Zero clears it.
+* **Range and removal**: right-click the lane. The range sets what the lowest and highest levels mean.
+
+A square without a value keeps the last one. A new note starts directly on its value and a held note glides to it. Lanes may also be rows of painted bars, as in Demo Spring Tide, spread out. Those are ordinary paint, so a fish that paints can rewrite them.
+
 ## Editing notes
 
-Choose **Note** (N) in a project laid out as rows of bars, such as Spring Tide. Click a bar to select it. The panel names its pitch when height selects one from the instrument's scale or chord list.
+Choose **Note** (N) in a project laid out as rows of bars or as loops, such as either Spring Tide. Click a bar to select it. The panel names its pitch when height selects one from the instrument's scale or chord list.
 
 | Drag | Changes |
 |---|---|
@@ -81,7 +196,7 @@ With a note selected, Up and Down change pitch, Left and Right move it, and Shif
 
 Shoal moves the `!` start marker, the release action and the instrument's anchor with the bar. Notes that release need one free step after them, so a drag stops at the last length that fits. The shaded band shows how tall the row's bars can be. A row must keep at least one note. Each edit is one undo entry and works while playing.
 
-A row counts as notes when an instrument's fish starts facing east and every painted shape in its path is a plain bar standing on that row with `!` in its first cell. Other grids are left alone. Use Pen and Glyph there.
+A row counts as notes when an instrument's fish starts facing east and every painted shape in its path is a plain bar standing on that row with `!` in its first cell. A loop counts when its way round has no jumps, mirrors or choices. Other grids are left alone. Use Pen and Glyph there.
 
 ## Recreate Geometry
 

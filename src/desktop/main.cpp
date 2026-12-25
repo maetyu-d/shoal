@@ -5,6 +5,7 @@
 #include "audio.hpp"
 #include <shoal/edit.hpp>
 #include <shoal/notes.hpp>
+#include <shoal/wav.hpp>
 #include <BinaryData.h>
 namespace ui = juce;
 using namespace shoal;
@@ -63,7 +64,7 @@ struct Divider : ui::Component, ui::SettableTooltipClient {
                          : (code == K::downKey) - (code == K::upKey);
         if (!by)
             return false;
-        resize(max(1, size() + sign * by * 16));
+        resize(max(1, size() + sign * by * (upright ? 48 : 16))); // The side panel moves a whole column.
         return true;
     }
     void focusGained(FocusChangeType) override { repaint(); }
@@ -81,7 +82,29 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     unique_ptr<ui::FileChooser> chooser;
     map<string, unique_ptr<ui::TextButton>> buttons;
     vector<string> top = {"File", "Play", "Stop", "Step",  "Event",
-                          "Undo", "Redo", "Mute", "PANIC", "Panel"};
+                          "Undo", "Redo", "Mute", "PANIC", "Panel", "More"};
+    // The few buttons most work needs. The rest are one click away, under More or inside a tool's group.
+    const vector<string> shownTop = {"File", "Play", "Stop", "Undo", "Redo", "Mute", "More"};
+    struct Group {
+        string head, closed; // The first tool stands for the group, under a plainer name while it is closed.
+        vector<string> rest;
+    };
+    const vector<Group> groups = {{"Look", "", {}},
+                                  {"Note", "", {}},
+                                  {"Pen", "Paint", {"Rect", "Fill", "Erase", "Pick"}},
+                                  {"Glyph", "Place", {"Act", "Fish"}},
+                                  {"Select", "", {"Move", "Copy", "Turn", "Flip"}}};
+    void moreMenu() {
+        ui::PopupMenu m;
+        m.addItem(1, "Step once");
+        m.addItem(2, "Run to the next event");
+        m.addItem(3, "Silence everything and reset");
+        m.addItem(4, panel ? "Hide the side panel" : "Show the side panel");
+        m.showMenuAsync(ui::PopupMenu::Options().withTargetComponent(buttons["More"].get()), [this](int k) {
+            if (k)
+                safe([&] { command(array{"", "Step", "Event", "PANIC", "Panel"}[size_t(k)]); });
+        });
+    }
     vector<string> tools = {"Note", "Pen",  "Rect", "Fill",  "Erase",  "Pick", "Glyph", "Act",
                             "Fish", "Look", "Select", "Move",  "Copy", "Turn",  "Flip"};
     vector<string> views = {"Canvas", "Nest", "Trace", "Grid"};
@@ -97,7 +120,21 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     vector<Cell> preview;
     struct Swimmer {
         int pos, d, hx, hy;
+        bool drift = false;
+        Id id = 0, ins = 0;
+        float steerAge = -1, metAge = -1; // Seconds since a note turned it, or it met another fish.
+        int steerWay = 0;
     };
+    set<Id> playing, queued;                 // Parts going round now, and parts that start at their next beat.
+    vector<array<uint8_t, 8>> liveValues;    // Lane values as the fish have left them, while it plays.
+    map<int, array<uint8_t, 8>> wakeLeft;    // What they had changed when it was stopped.
+    struct Export {
+        thread job;
+        atomic<int> percent{0};
+        atomic<bool> stop{false}, done{false};
+        bool active = false;
+        string path, error;
+    } exporting;
     vector<Swimmer> moving;
     vector<int> paints;
     vector<Event> events;
@@ -214,6 +251,9 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         startTimerHz(25);
     }
     ~Editor() override {
+        exporting.stop = true;
+        if (exporting.job.joinable())
+            exporting.job.join();
         stopTimer();
         removeKeyListener(this);
         setLookAndFeel(nullptr);
@@ -273,19 +313,33 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     }
     ui::Point<int> gridCell(ui::Point<int> pt) const {
         auto down = [&](int v) { return int(floor(double(v) / sz)); };
-        return {down(pt.x - canvas.getX() - 16 + ox), down(pt.y - canvas.getY() - 16 + oy)};
+        return {down(pt.x - canvas.getX() - padX() + ox), down(pt.y - canvas.getY() - padY() + oy)};
     }
     R noteBox(const notes::Lane &lane, const Note &n) const {
-        return box((lane.y - n.h + 1) * p.w + n.x).withSize(n.len * sz, n.h * sz);
+        if (lane.loop())
+            return box(lane.at(n.x));
+        return box((lane.y - lane.tall(n) + 1) * p.w + n.x).withSize(n.len * sz, lane.tall(n) * sz);
     }
     char gripAt(const notes::Lane &lane, const Note &n, ui::Point<int> pt) const {
+        if (lane.loop()) { // The ends are measured along the way the fish swims.
+            int k = nearest(lane.path, pt);
+            int next = lane.path[(k + 1) % lane.path.size()], here = lane.path[k];
+            auto r = box(here);
+            int edge = clamp(sz / 3, 3, 12);
+            int ahead = next == here + 1     ? r.getRight() - pt.x
+                        : next == here - 1   ? pt.x - r.getX()
+                        : next == here + p.w ? r.getBottom() - pt.y
+                                             : pt.y - r.getY();
+            return k == n.x + n.len - 1 && ahead <= edge ? 'r' : k == n.x && n.len > 1 && sz - ahead <= edge ? 'l' : 'm';
+        }
         auto r = noteBox(lane, n);
         int edge = clamp(sz / 3, 3, 8);
         return pt.x >= r.getRight() - edge              ? 'r'
-               : pt.y < r.getY() + edge                 ? 't'
+               : pt.y < r.getY() + edge && !lane.packed ? 't'
                : pt.x < r.getX() + edge && n.len > 1 ? 'l'
                                                         : 'm';
     }
+    ui::Point<int> grabPoint;
     optional<pair<notes::Lane, Note>> selectedNote() const {
         auto lane = notes::laneAt(p, cell);
         int k = lane ? notes::noteAt(*lane, cell % p.w, cell / p.w) : -1;
@@ -330,7 +384,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     void previewNotes() {
         preview = notes::drawn(*held, heldClear, heldNotes, notes::releaseId(p)).c;
         auto &n = grabbed.id < 0 ? heldNotes.back() : heldNotes[grabbed.id];
-        cell = held->y * p.w + n.x;
+        cell = held->at(n.x);
         notice = p.ins.at(held->part).name + "    " + noteLabel(*held, n);
         repaint();
     }
@@ -358,17 +412,18 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         int k = notes::noteAt(*lane, at.x, at.y);
         if (menu) {
             if (k >= 0)
-                cell = lane->y * p.w + lane->notes[k].x;
+                cell = lane->at(lane->notes[k].x);
             noteMenu();
             return;
         }
         grabCell = at;
+        grabPoint = pt;
         if (k >= 0) {
             hold(*lane, lane->notes[k]);
             grip = gripAt(*lane, grabbed, pt);
         } else {
             auto &like = lane->notes.front();
-            hold(*lane, {at.x, 1, lane->y - at.y + 1, like.paint, like.release});
+            hold(*lane, {lane->loop() ? lane->where(cell) : at.x, 1, lane->packed ? like.h : lane->y - at.y + 1, like.paint, like.release});
             grip = 'r';
             if (!settle(grabbed)) {
                 held.reset();
@@ -382,13 +437,29 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     void noteDrag(ui::Point<int> pt) {
         auto at = gridCell(pt);
         Note n = grabbed;
+        if (held->loop()) {
+            int to = nearest(held->path, pt), from = nearest(held->path, grabPoint);
+            if (grip == 'r')
+                n.len = clamp(to - n.x + 1, 1, held->end - n.x);
+            else if (grip == 'l') {
+                n.x = clamp(to, held->first, grabbed.x + grabbed.len - 1);
+                n.len = grabbed.x + grabbed.len - n.x;
+            } else {
+                n.h += (upright(held->path, from) ? pt.x - grabPoint.x : grabPoint.y - pt.y) / max(6, sz / 3);
+                n.x = clamp(n.x + to - from, held->first, held->end - n.len);
+            }
+            if (settle(n))
+                previewNotes();
+            return;
+        }
         if (grip == 'r')
             n.len = clamp(at.x - n.x + 1, 1, held->end - n.x);
         else if (grip == 'l') {
             n.x = clamp(at.x, held->first, grabbed.x + grabbed.len - 1);
             n.len = grabbed.x + grabbed.len - n.x;
         } else {
-            n.h += grabCell.y - at.y;
+            // In a packed row height has no rows of its own, so it follows the pointer more finely.
+            n.h += held->packed ? (grabPoint.y - pt.y) / max(6, sz / 3) : grabCell.y - at.y;
             if (grip == 'm')
                 n.x = clamp(n.x + at.x - grabCell.x, held->first, held->end - n.len);
         }
@@ -430,14 +501,14 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         auto lane = notes::laneAt(p, cell);
         if (!lane)
             return;
-        int x = cell % p.w;
+        int x = lane->loop() ? lane->where(cell) : cell % p.w;
         const Note *to = nullptr;
         for (auto &n : lane->notes)
             if (by > 0 ? n.x > x && !to : n.x < x)
                 to = &n;
         if (!to)
             to = by > 0 ? &lane->notes.front() : &lane->notes.back();
-        cell = lane->y * p.w + to->x;
+        cell = lane->at(to->x);
         notice = p.ins.at(lane->part).name + "    " + noteLabel(*lane, *to);
         reveal();
     }
@@ -500,10 +571,11 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         if (!lane)
             return;
         auto &list = held ? heldNotes : lane->notes;
-        auto band = box((lane->y - lane->ceiling + 1) * p.w + lane->first)
-                        .withSize((lane->end - lane->first) * sz, lane->ceiling * sz);
+        auto band = box((lane->y - lane->rows() + 1) * p.w + lane->first)
+                        .withSize((lane->end - lane->first) * sz, lane->rows() * sz);
         g.setColour(teal.withAlpha(.07f));
-        g.fillRect(band);
+        if (!lane->loop())
+            g.fillRect(band);
         auto label = [&](const Note &n) {
             auto name = noteName(*lane, n.h);
             return name.empty() ? to_string(n.h) : name;
@@ -517,14 +589,18 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 g.setFont(ui::FontOptions(12.f, ui::Font::bold));
                 g.drawText(s, r.withHeight(14), ui::Justification::centred);
             }
-            if (lane->y * p.w + n.x == cell || notes::noteAt(*lane, cell % p.w, cell / p.w) == n.id && !held)
+            if (lane->at(n.x) == cell || notes::noteAt(*lane, cell % p.w, cell / p.w) == n.id && !held)
                 picked = &n;
         }
         if (!picked)
             return;
         auto r = noteBox(*lane, *picked);
         g.setColour(ink);
-        g.drawRect(r.expanded(2), 2);
+        if (lane->loop())
+            for (int k = 0; k < picked->len; k++)
+                g.drawRect(box(lane->at(picked->x + k)), 2);
+        else
+            g.drawRect(r.expanded(2), 2);
         auto s = label(*picked);
         R tag(r.getX() - 2, r.getY() - 23, 14 + 8 * int(s.size()), 19);
         tag = tag.constrainedWithin(canvas);
@@ -540,13 +616,22 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         textDivider{false, 1, "Expression height"};
     static constexpr int headHeight = 32;
     int inner() const { return side.getWidth() - 32; }
+    // The whole window sits on one module: columns 48 wide, of which 4 is the gap. Controls span whole columns,
+    // counted from the left edge or from the right, and the canvas takes what is left between them.
+    static constexpr int pitch = 48, gap = 4;
+    R fromLeft(int column, int span, int y) const { return {gap + column * pitch, y, span * pitch - gap, 32}; }
+    R fromRight(int column, int span, int y) const { return {getWidth() - (column + span) * pitch, y, span * pitch - gap, 32}; }
+    // A piece smaller than the canvas sits in its middle.
+    int padX() const { return max(16, (canvas.getWidth() - p.w * sz) / 2); }
+    int padY() const { return max(16, (canvas.getHeight() - p.h * sz) / 2); }
     bool showsPaint() const {
-        return mode != "Nest" && mode != "Note" && mode != "Trace" && mode != "Grid";
+        return mode != "Nest" && mode != "Note" && mode != "Trace" && mode != "Grid" && mode != "Look" && mode != "Select"; // Only where colour is used.
     }
     int fieldTop() const { return (showsPaint() ? 210 : 90) + strip; }
     void layoutPanes(int rail, int w, int h) {
         int top = 48 + strip, tall = h - 76 - strip, room = w - rail - 12;
         int width = clamp(wantSide ? wantSide : 288, 264, max(264, min(760, room - 340)));
+        width = max(6, (width + gap + pitch / 2) / pitch) * pitch - gap; // A whole number of columns, less the gap.
         side = {w - 4 - width, top, width, tall};
         canvas = {rail, top, panel ? room - width : w - rail - 4, tall};
         sideDivider.setVisible(panel);
@@ -605,6 +690,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         Graph graph;
         patch::Placed placed;
         vector<char> tunable;
+        int rows = 0;
     };
     map<Id, Shown> shown;
     map<pair<Id, int>, float> tuned;
@@ -623,19 +709,219 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             if (z.patch < 0)
                 continue;
             auto it = shown.find(id);
-            if (it != shown.end() && it->second.expr == z.expr && it->second.placed.cell == z.patch)
+            if (it != shown.end() && it->second.expr == z.expr && it->second.placed.cell == z.patch &&
+                it->second.rows == z.rows)
                 continue;
-            Shown s{z.expr, Graph(z.expr), {}, {}};
-            s.placed = patch::place(s.graph, z.patch, p.w);
+            Shown s{z.expr, Graph(z.expr), {}, {}, z.rows};
+            s.placed = patch::place(s.graph, z.patch, p.w, z.rows);
             for (int i = 0; i < int(s.graph.nodes.size()); i++)
                 s.tunable.push_back(patch::tunable(s.graph, i));
             shown.insert_or_assign(id, std::move(s));
         }
+        syncRows();
+    }
+    // Rows and loops whose squares hold several layers: the note above, lanes across it, the
+    // sound below. Squares are listed in the order the part's fish crosses them.
+    struct Strand {
+        Id part = 0;
+        vector<int> cells;
+        int ceiling = 1, per = 1;
+        bool notes = false, loop = false;
+        vector<int> ops;
+        bool sound() const { return !ops.empty(); }
+    };
+    vector<Strand> strands;
+    vector<pair<int, int>> strandAt; // For each cell its strand and place there, or -1.
+    vector<Id> fieldAt;              // The part a fish plays by swimming over each cell, or 0.
+    map<Id, vector<int>> fields;
+    map<pair<Id, int>, int> placed;  // Where a lane has values: 1 on the notes, 2 inside the loop.
+    // Lanes on a loop shape its notes. Lanes inside it wait for a fish. A new one may go to either.
+    bool laneIn(Id part, int k, bool inside) const {
+        auto it = placed.find({part, k});
+        return it == placed.end() || (it->second & (inside ? 2 : 1));
+    }
+    bool layered(int i) const { return strand(i) || fieldPart(i); }
+    // Where loops sit inside loops a square belongs to each of them. The chosen square shows one at a time.
+    Id fieldPart(int i) const {
+        if (i < 0 || i >= int(fieldAt.size()))
+            return 0;
+        auto &all = owned.at[i];
+        return i == cell && all.size() > 1 && strandAt[i].first < 0 ? all[layer % all.size()] : fieldAt[i];
+    }
+    notes::Owned owned;
+    vector<Id> fieldOrder; // Widest first, so loops inside are drawn over the loops round them.
+    int layer = 0;
+    map<Id, int> focus;              // The lane of each part that dragging draws.
+    bool onSound = false;
+    void syncRows() {
+        strands.clear();
+        fields.clear();
+        placed.clear();
+        fieldAt.assign(p.w * p.h, 0);
+        strandAt.assign(p.w * p.h, {-1, -1});
+        set<Id> done;
+        for (auto &[id, f] : p.starts) {
+            if (!f.ins || done.count(f.ins))
+                continue;
+            auto &z = p.ins.at(f.ins);
+            auto lane = notes::read(p, id);
+            bool packed = lane && lane->packed;
+            bool stacked = any_of(z.lanes.begin(), z.lanes.end(), [](auto &c) { return c.slot; });
+            if (!packed && !stacked)
+                continue;
+            done.insert(f.ins);
+            Strand t;
+            t.part = f.ins;
+            t.loop = lane && lane->loop();
+            t.notes = packed;
+            if (packed) {
+                // Where height picks no pitch, the part's own tallest note fills the square.
+                for (auto &n : lane->notes)
+                    t.ceiling = max(t.ceiling, n.h);
+                t.ceiling = max(t.ceiling, z.steps);
+            }
+            t.cells = notes::track(p, f.ins);
+            if (!t.loop && !t.cells.empty()) // The sound may reach past the last note.
+                while (t.cells.back() % p.w + 1 < p.w)
+                    t.cells.push_back(t.cells.back() + 1);
+            if (auto it = shown.find(f.ins); it != shown.end() && it->second.rows == 1 && !t.cells.empty()) {
+                for (auto &k : it->second.placed.plan.tokens)
+                    t.ops.push_back(k.node);
+                t.per = max(1, int((t.ops.size() + t.cells.size() - 1) / t.cells.size()));
+            }
+            for (int k = 0; k < int(t.cells.size()); k++)
+                if (strandAt[t.cells[k]].first < 0)
+                    strandAt[t.cells[k]] = {int(strands.size()), k};
+            strands.push_back(std::move(t));
+        }
+        owned = notes::enclose(p);
+        for (int i = 0; i < p.w * p.h; i++) {
+            if (strandAt[i].first >= 0)
+                continue;
+            for (Id part : owned.at[i])
+                fields[part].push_back(i);
+            if (!owned.at[i].empty())
+                fieldAt[i] = owned.at[i][0];
+            if (notes::opOf(p, p.c[i].action) == "play") { // A square may also say so itself.
+                Id part = p.actions.at(p.c[i].action).args[0].reference;
+                if (!ranges::count(owned.at[i], part))
+                    fields[part].push_back(i);
+                if (!fieldAt[i])
+                    fieldAt[i] = part;
+            }
+        }
+        fieldOrder.clear();
+        for (auto &[part, cells] : fields)
+            fieldOrder.push_back(part);
+        ranges::stable_sort(fieldOrder, [&](Id a, Id b) { return fields.at(a).size() > fields.at(b).size(); });
+        for (auto &[id, z] : p.ins)
+            for (int k = 0; k < int(z.lanes.size()); k++) {
+                int where = 0;
+                if (z.lanes[k].slot) {
+                    if (auto t = strandOf(id))
+                        for (int i : t->cells)
+                            where |= p.c[i].v[z.lanes[k].slot] ? 1 : 0;
+                    if (auto f = fields.find(id); f != fields.end())
+                        for (int i : f->second)
+                            where |= p.c[i].v[z.lanes[k].slot] ? 2 : 0;
+                }
+                if (where)
+                    placed[{id, k}] = where;
+            }
+    }
+    const Strand *strand(int i) const {
+        return i >= 0 && i < int(strandAt.size()) && strandAt[i].first >= 0 ? &strands[strandAt[i].first] : nullptr;
+    }
+    int place(int i) const { return i >= 0 && i < int(strandAt.size()) ? strandAt[i].second : -1; }
+    const Strand *strandOf(Id part) const {
+        for (auto &t : strands)
+            if (t.part == part)
+                return &t;
+        return nullptr;
+    }
+    bool hasSound(int i) const {
+        auto t = strand(i);
+        return t && t->sound();
+    }
+    int footer() const { return sz < 24 ? max(2, sz / 4) : sz * 3 / 8; }
+    bool inStrip(ui::Point<int> pt) {
+        int i = index(pt);
+        return i >= 0 && hasSound(i) && pt.y >= box(i).getBottom() - footer();
+    }
+    // Operators in a square. A long sound on a short loop puts several in each.
+    vector<int> operatorsAt(int i) const {
+        vector<int> v;
+        if (auto t = strand(i))
+            for (int k = place(i) * t->per; k < int(t->ops.size()) && k < (place(i) + 1) * t->per; k++)
+                v.push_back(t->ops[k]);
+        return v;
+    }
+    int chosen = 0; // Which of them was clicked.
+    pair<Id, int> operatorAt(int i) const {
+        auto v = operatorsAt(i);
+        return v.empty() ? pair<Id, int>{0, -1} : pair<Id, int>{strand(i)->part, v[clamp(chosen, 0, int(v.size()) - 1)]};
+    }
+    // The place on a strand nearest the pointer.
+    int nearest(const vector<int> &cells, ui::Point<int> pt) const {
+        int best = 0;
+        double least = 1e18;
+        for (int k = 0; k < int(cells.size()); k++) {
+            auto c = box(cells[k]).getCentre();
+            double d = hypot(double(c.x - pt.x), double(c.y - pt.y));
+            if (d < least)
+                least = d, best = k;
+        }
+        return best;
+    }
+    // On an upright side of a loop, up and down run along it, so left and right set the level.
+    bool upright(const vector<int> &cells, int k) const {
+        int a = cells[k], b = cells[(k + 1) % cells.size()];
+        return a % p.w == b % p.w && a != b;
+    }
+    notes::Spot spotAt(int i) const {
+        if (Id part = fieldPart(i)) { // The chosen lane if it is stated here, or else one that is.
+            auto &lanes = p.ins.at(part).lanes;
+            auto f = focus.find(part);
+            int want = f == focus.end() || f->second >= int(lanes.size()) || !laneIn(part, f->second, true) ? -1 : f->second;
+            if (want >= 0 && lanes[want].slot && (patch::level(p, lanes[want], i) || !placed.count({part, want})))
+                return {part, want};
+            for (int k = 0; k < int(lanes.size()); k++)
+                if (lanes[k].slot && patch::level(p, lanes[k], i))
+                    return {part, k};
+            return want >= 0 && lanes[want].slot ? notes::Spot{part, want} : notes::Spot{};
+        }
+        if (auto t = strand(i)) {
+            auto &lanes = p.ins.at(t->part).lanes;
+            auto cells = notes::track(p, t->part);
+            if (find(cells.begin(), cells.end(), i) == cells.end())
+                return {};
+            auto f = focus.find(t->part);
+            int want = f == focus.end() ? 0 : f->second;
+            if (want < int(lanes.size()) && lanes[want].slot && laneIn(t->part, want, false))
+                return {t->part, want};
+            for (int k = 0; k < int(lanes.size()); k++)
+                if (lanes[k].slot && laneIn(t->part, k, false))
+                    return {t->part, k};
+        }
+        return notes::controlAt(p, i);
+    }
+    // The level a square states, whether as bars or stacked.
+    int levelAt(const Control &c, int i) const {
+        if (c.slot && liveValues.size() == p.c.size())
+            return min(int(liveValues[i][c.slot]), c.h);
+        return c.slot ? patch::level(p, c, i) : patch::height(p, c, i % p.w);
+    }
+    int stepAt(notes::Spot s, int i) const {
+        auto cells = notes::track(p, s.part);
+        int k = control(s).slot ? int(find(cells.begin(), cells.end(), i) - cells.begin())
+                                : i % p.w - notes::span(p, s.part).first;
+        auto t = strandOf(s.part);
+        return t && t->loop ? k : k + 1;
     }
     // The part whose sound covers a cell, and the word or number there.
     pair<Id, const patch::Token *> soundAt(int i) const {
         for (auto &[id, s] : shown)
-            if (s.placed.covers(p.w, i))
+            if (s.rows != 1 && s.placed.covers(p.w, i))
                 return {id, s.placed.at(p.w, i)};
         return {0, nullptr};
     }
@@ -664,6 +950,25 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         notice = said + "    /    Undo restores it";
     }
     bool soundDown(int i, ui::Point<int> pt, int clicks) {
+        onSound = false;
+        chosen = 0;
+        if (mode == "Look" && inStrip(pt))
+            if (auto all = operatorsAt(i); !all.empty()) {
+                cell = i;
+                onSound = true;
+                chosen = clamp((pt.x - box(i).getX()) * strand(i)->per / sz, 0, int(all.size()) - 1);
+                auto [who, node] = operatorAt(i);
+                if (clicks == 2) {
+                    command("Nest");
+                    if (mode == "Nest" && instrument == who && validText)
+                        selectNode(node);
+                    return true;
+                }
+                notice = p.ins.at(who).name + "    " + patch::label(shown.at(who).graph, node) +
+                         "    /    Its numbers are in the panel. Drag them up or down.";
+                refresh();
+                return true;
+            }
         auto [part, token] = soundAt(i);
         if (!part)
             return false;
@@ -727,8 +1032,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         if (movingSound && movingTo >= 0 && movingTo != p.ins.at(movingSound).patch) {
             J j = doc;
             for (auto &z : j["instruments"])
-                if (z.at("id") == movingSound)
-                    z["patch"] = {movingTo % p.w, movingTo / p.w};
+                if (z.at("id") == movingSound) {
+                    z["patch"][0] = movingTo % p.w;
+                    z["patch"][1] = movingTo / p.w;
+                }
             change(j);
             syncShown();
         }
@@ -737,8 +1044,1090 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         knob = {};
         repaint();
     }
+    // Lanes: bars under the notes that set a number of the sound, column by column.
+    struct Stroke {
+        Id part = 0;
+        int index = 0, x = -1;
+        Grid grid;
+        bool waiting = false, merged = false;
+        ui::Point<int> from;
+        int start = 0;
+        bool fixed = false; // Dragged from the panel, so it stays in one square.
+        bool across = false;
+    } laneStroke;
+    int levelBefore(notes::Spot s, int i) const {
+        auto &c = control(s);
+        if (fieldPart(i))
+            return patch::level(p, c, i) ? patch::level(p, c, i) : (c.h + 1) / 2;
+        auto cells = notes::track(p, s.part);
+        for (int k = int(find(cells.begin(), cells.end(), i) - cells.begin()); k >= 0; k--)
+            if (k < int(cells.size()))
+                if (int h = patch::level(p, c, cells[k]))
+                    return h;
+        return (c.h + 1) / 2;
+    }
+    const Control &control(notes::Spot s) const { return p.ins.at(s.part).lanes.at(s.index); }
+    static string tidy(double v) { return numberText(v, false); }
+    // The lane at a cell, or the lane of the number at a cell.
+    notes::Spot linkedLane(int i) const {
+        if (auto [part, token] = soundAt(i); part) {
+            if (token)
+                for (int k = 0; k < int(p.ins.at(part).lanes.size()); k++)
+                    if (patch::leaf(shown.at(part).graph, p.ins.at(part).lanes[k]) == token->node)
+                        return {part, k};
+            return {};
+        }
+        return spotAt(i);
+    }
+    string laneName(notes::Spot s) const {
+        auto &c = control(s);
+        if (!c.name.empty())
+            return c.name;
+        Graph g(p.ins.at(s.part).expr);
+        int leaf = patch::leaf(g, c);
+        return leaf < 0 ? "" : g.nodes[g.ids.at(c.op)].op + " " + nest::slot(g, leaf);
+    }
+    void laneNotice(notes::Spot s, int i, int h) {
+        notice = p.ins.at(s.part).name + "    " + laneName(s) +
+                 (fieldPart(i) ? string("    here ") : "    step " + to_string(stepAt(s, i)) + "    ") +
+                 (h ? tidy(control(s).value(h)) : string("holds the last value"));
+        if (fieldPart(i) && h)
+            notice += "    /    Drag to spread this value. A fish sets it by swimming here.";
+    }
+    bool laneDown(int i, ui::Point<int> pt, int clicks) {
+        auto s = spotAt(i);
+        if (!s.part || (control(s).slot && mode == "Note"))
+            return false;
+        cell = i;
+        if (clicks == 2) {
+            int leaf = patch::leaf(Graph(p.ins.at(s.part).expr), control(s));
+            command("Nest");
+            if (mode == "Nest" && instrument == s.part && validText)
+                selectNode(leaf);
+            return true;
+        }
+        laneStroke = {s.part, s.index, -1, p, false, false, pt, 0, false, false};
+        if (control(s).slot) { // A click only selects. Dragging draws.
+            laneStroke.start = levelBefore(s, i);
+            laneNotice(s, i, levelAt(control(s), i));
+            refresh();
+        } else
+            laneDrag(pt);
+        return true;
+    }
+    void laneDrag(ui::Point<int> pt) {
+        notes::Spot s{laneStroke.part, laneStroke.index};
+        auto &c = control(s);
+        if (c.slot) {
+            if (laneStroke.x < 0 && pt.getDistanceFrom(laneStroke.from) < 3)
+                return;
+            if (fieldPart(cell) == s.part) {
+                if (laneStroke.fixed) {
+                    int h = clamp(laneStroke.start + (laneStroke.from.y - pt.y) / max(4, 48 / c.h), 0, c.h);
+                    notes::setLevel(laneStroke.grid, c, cell, h);
+                    laneNotice(s, cell, h);
+                } else { // Inside a loop a drag spreads the value it began on, in any direction.
+                    auto to = gridCell(pt);
+                    int ax = cell % p.w, ay = cell / p.w, bx = clamp(to.x, 0, p.w - 1), by = clamp(to.y, 0, p.h - 1);
+                    int n = max({abs(bx - ax), abs(by - ay), 1});
+                    for (int k = 0; k <= n; k++) {
+                        int i = (ay + (by - ay) * k / n) * p.w + ax + (bx - ax) * k / n;
+                        if (fieldPart(i) != s.part)
+                            break;
+                        notes::setLevel(laneStroke.grid, c, i, laneStroke.start);
+                        cell = i;
+                    }
+                    laneNotice(s, cell, laneStroke.start);
+                }
+                laneStroke.x = 0;
+                laneStroke.waiting = true;
+                repaint();
+                return;
+            }
+            auto cells = notes::track(p, s.part);
+            int start = int(find(cells.begin(), cells.end(), cell) - cells.begin());
+            if (laneStroke.x < 0) {
+                laneStroke.x = start;
+                laneStroke.across = !laneStroke.fixed && strandOf(s.part) && strandOf(s.part)->loop && upright(cells, start);
+            }
+            int away = laneStroke.across ? pt.x - laneStroke.from.x : laneStroke.from.y - pt.y;
+            int h = clamp(laneStroke.start + away / max(4, 48 / c.h), 0, c.h);
+            int to = laneStroke.fixed ? start : nearest(cells, pt), from = laneStroke.x, n = int(cells.size());
+            // Follow the loop the short way, so crossing its start does not redraw the rest.
+            bool round = strandOf(s.part) && strandOf(s.part)->loop;
+            int by = to >= from ? 1 : -1;
+            if (round && abs(to - from) > n / 2)
+                by = -by;
+            for (int k = from;; k = mod(k + by, n)) {
+                notes::setLevel(laneStroke.grid, c, cells[k], h);
+                if (k == to)
+                    break;
+            }
+            laneStroke.x = to;
+            laneStroke.waiting = true;
+            cell = cells[to];
+            laneNotice(s, cell, h);
+            repaint();
+            return;
+        }
+        auto [a, b] = notes::span(p, s.part);
+        auto to = gridCell(pt);
+        int x = clamp(to.x, a, b - 1), h = clamp(c.y - to.y + 1, 0, c.h);
+        // A quick drag still draws every column it crossed.
+        int from = laneStroke.x < 0 ? x : laneStroke.x;
+        for (int k = min(from, x); k <= max(from, x); k++)
+            if (k != from || k == x)
+                notes::setBar(laneStroke.grid, c, k, h);
+        laneStroke.x = x;
+        laneStroke.waiting = true;
+        cell = (c.y - max(h, 1) + 1) * p.w + x;
+        laneNotice(s, cell, h);
+        repaint();
+    }
+    void laneTick() {
+        if (!laneStroke.waiting)
+            return;
+        laneStroke.waiting = false;
+        auto said = notice;
+        auto before = undo.size();
+        safe([&] {
+            J j = doc;
+            putCells(j, laneStroke.grid);
+            change(j, 0, true, laneStroke.merged);
+            notice = said;
+        });
+        laneStroke.merged |= undo.size() > before;
+    }
+    void laneUp() {
+        laneTick();
+        laneStroke = {};
+        refresh();
+    }
+    bool nudgeLane(int by) {
+        auto s = spotAt(cell);
+        if (!s.part || soundAt(cell).first || (control(s).slot && (mode == "Note" || onSound)))
+            return false;
+        auto &c = control(s);
+        int h = clamp(levelAt(c, cell) + by, 0, c.h);
+        Grid g = p;
+        if (c.slot)
+            notes::setLevel(g, c, cell, h);
+        else {
+            notes::setBar(g, c, cell % p.w, h);
+            cell = c.y * p.w + cell % p.w;
+        }
+        J j = doc;
+        putCells(j, g);
+        change(j, 0, true);
+        laneNotice(s, cell, h);
+        return true;
+    }
+    void giveLane(Id part, int node) {
+        J j = doc;
+        auto c = notes::addLane(j, part, node);
+        change(j);
+        syncShown();
+        focus[part] = int(p.ins.at(part).lanes.size()) - 1;
+        onSound = false;
+        auto cells = notes::track(p, part);
+        bool inside = fieldPart(cell) == part;
+        if (!inside && find(cells.begin(), cells.end(), cell) == cells.end())
+            cell = cells.at(min<size_t>(1, cells.size() - 1));
+        reveal();
+        refresh();
+        notice = p.ins.at(part).name + (inside ? "    /    Drag across the squares, then set each in the panel, from " : "    /    Drag along the notes with Look to draw this lane, from ") + tidy(c.low) +
+                 " to " + tidy(c.high) + ".";
+    }
+    void takeLane(notes::Spot s) {
+        auto c = control(s);
+        auto [a, b] = notes::span(p, s.part);
+        Grid g = p;
+        for (int x = a; x < b && !c.slot; x++)
+            notes::setBar(g, c, x, 0);
+        if (c.slot)
+        {
+            for (int i : notes::track(p, s.part))
+                notes::setLevel(g, c, i, 0);
+            for (int i : notes::field(p, s.part))
+                notes::setLevel(g, c, i, 0);
+        }
+        J j = doc;
+        putCells(j, g);
+        for (auto &z : j["instruments"])
+            if (z.at("id") == s.part) {
+                z["lanes"].erase(s.index);
+                if (z["lanes"].empty())
+                    z.erase("lanes");
+            }
+        change(j);
+        notice = "Lane removed. The number is back to the one written in the sound.";
+    }
+    void rangeLane(notes::Spot s, double low, double high) {
+        J j = doc;
+        for (auto &z : j["instruments"])
+            if (z.at("id") == s.part)
+                notes::setRange(z, s.index, low, high);
+        change(j);
+        notice = p.ins.at(s.part).name + "    " + laneName(s) + "    " + tidy(low) + " to " + tidy(high);
+    }
+    unique_ptr<ui::AlertWindow> ask;
+    void askRange(notes::Spot s) {
+        auto &c = control(s);
+        ask = make_unique<ui::AlertWindow>("Lane range", "What the shortest and tallest bars set " + laneName(s) + " to.",
+                                           ui::MessageBoxIconType::NoIcon, this);
+        ask->addTextEditor("low", tidy(c.low), "Shortest bar");
+        ask->addTextEditor("high", tidy(c.high), "Tallest bar");
+        ask->addButton("Apply", 1, K(K::returnKey));
+        ask->addButton("Cancel", 0, K(K::escapeKey));
+        ask->enterModalState(true, ui::ModalCallbackFunction::create([this, s](int ok) {
+            auto low = ask->getTextEditorContents("low").trim(), high = ask->getTextEditorContents("high").trim();
+            ask.reset();
+            if (ok)
+                safe([&] {
+                    for (auto &v : {low, high})
+                        check(v.isNotEmpty() && v.containsOnly("-+.0123456789eE"), "Enter two numbers");
+                    rangeLane(s, low.getDoubleValue(), high.getDoubleValue());
+                });
+            repaint();
+        }));
+    }
+    // Everything stacked in a packed square.
+    bool squareMenu(int i, bool sound) {
+        auto row = strand(i);
+        bool inside = fieldPart(i);
+        if ((!row && !inside) || mode == "Note")
+            return false;
+        if (i != cell)
+            chosen = layer = 0;
+        cell = i;
+        Id part = inside ? fieldPart(i) : row->part;
+        ui::PopupMenu menu;
+        vector<function<void()>> does;
+        if (inside && owned.at[i].size() > 1) {
+            for (int k = 0; k < int(owned.at[i].size()); k++)
+                does.push_back([this, k] { layer = k; chosen = 0; refresh(); }),
+                    menu.addItem(int(does.size()), S::fromUTF8(("Edit " + p.ins.at(owned.at[i][k]).name + " here").c_str()), true,
+                                 owned.at[i][k] == part);
+            menu.addSeparator();
+        }
+        auto add = [&](ui::PopupMenu &m, const string &name, function<void()> f, bool on = true, bool tick = false) {
+            does.push_back(std::move(f));
+            m.addItem(int(does.size()), S::fromUTF8(name.c_str()), on, tick);
+        };
+        auto [who, op] = operatorAt(i);
+        if (sound && who) {
+            auto &s = shown.at(who);
+            for (int o : operatorsAt(i))
+                for (int a : s.graph.nodes[o].args)
+                    if (patch::isNumber(s.graph.nodes[a]))
+                        add(menu, "Give " + patch::label(s.graph, o) + " " + nest::slot(s.graph, a) + " (" + s.graph.nodes[a].text + ") a lane",
+                            [this, who = who, a] { giveLane(who, a); }, s.tunable[a]);
+            if (does.empty())
+                menu.addItem(9999, "This one has no numbers of its own", false);
+            int node = op;
+            add(menu, "Open in Nest", [this, who = who, node] {
+                command("Nest");
+                if (mode == "Nest" && instrument == who && validText)
+                    selectNode(node);
+            });
+        } else {
+            auto &lanes = p.ins.at(part).lanes;
+            auto now = spotAt(i);
+            for (int k = 0; k < int(lanes.size()); k++) {
+                if (lanes[k].slot && !laneIn(part, k, inside))
+                    continue;
+                ui::PopupMenu sub;
+                notes::Spot s{part, k};
+                add(sub, "Draw this lane", [this, s] { focus[s.part] = s.index; refresh(); }, true, now.index == k);
+                add(sub, "Set its range...", [this, s] { askRange(s); });
+                add(sub, "Remove it", [this, s] { takeLane(s); });
+                menu.addSubMenu(S(laneName(s)), sub);
+            }
+            if (inside) {
+                ui::PopupMenu sub;
+                Graph sound(p.ins.at(part).expr);
+                for (int o = 0; o < int(sound.nodes.size()); o++)
+                    for (int a : sound.nodes[o].args)
+                        if (sound.nodes[o].op != "sequence" && patch::isNumber(sound.nodes[a]) && patch::tunable(sound, a) &&
+                            none_of(lanes.begin(), lanes.end(), [&](auto &c) { return patch::leaf(sound, c) == a; }))
+                            add(sub, patch::label(sound, o) + " " + nest::slot(sound, a) + " (" + sound.nodes[a].text + ")",
+                                [this, part, a] { giveLane(part, a); });
+                menu.addSubMenu("Let fish play another number here", sub);
+            } else
+                add(menu, "Edit the notes", [this] { command("Note"); });
+            add(menu, "Open this sound", [this] { command("Nest"); });
+        }
+        menu.showMenuAsync(ui::PopupMenu::Options(), [this, does](int k) {
+            if (k > 0 && k <= int(does.size()))
+                safe([&] { does[k - 1](); });
+            repaint();
+        });
+        return true;
+    }
+    // One row of the panel. Dragging it changes the value it shows.
+    struct Field {
+        R r;
+        Id part = 0;
+        int node = -1, lane = -1;
+    };
+    vector<Field> fieldsShown;
+    bool fieldDown(ui::Point<int> pt, bool menu) {
+        for (auto &f : fieldsShown)
+            if (f.r.contains(pt)) {
+                if (f.lane >= 0) {
+                    focus[f.part] = f.lane;
+                    onSound = false;
+                    notes::Spot s{f.part, f.lane};
+                    if (menu)
+                        askRange(s);
+                    else {
+                        laneStroke = {f.part, f.lane, -1, p, false, false, pt, levelBefore(s, cell), true, false};
+                        laneNotice(s, cell, levelAt(control(s), cell));
+                    }
+                } else if (menu) {
+                    if (shown.at(f.part).tunable[f.node])
+                        giveLane(f.part, f.node);
+                } else {
+                    auto &n = shown.at(f.part).graph.nodes[f.node];
+                    knob = {f.part, f.node, pt, n.value, n.value};
+                    knob.whole = n.text.find('.') == string::npos && abs(n.value) >= 1;
+                }
+                repaint();
+                return true;
+            }
+        return false;
+    }
+    template <class T> void drawSquarePanel(ui::Graphics &g, T text, int x, int y) {
+        Id inside = fieldPart(cell), part = inside ? inside : strand(cell)->part;
+        Strand none;
+        auto &row = inside ? none : *strand(cell);
+        auto &z = p.ins.at(part);
+        int at = place(cell), bottom = side.getBottom() - 8;
+        string head = inside ? "Inside " + z.name : z.name + (row.loop ? at ? "   step " + to_string(at) + " of " + to_string(row.cells.size() - 1) : "   starts here"
+                                         : "   step " + to_string(at + 1));
+        text(head, {x, y, inner(), 24}, 18, ink, 1);
+        y += 28;
+        if (inside) {
+            int middle = notes::opOf(p, p.c[cell].action) == "play" ? int(p.actions.at(p.c[cell].action).args[1].value.n)
+                         : owned.middle.count(part)                      ? owned.middle.at(part)
+                                                                         : 0;
+            auto &all = owned.at[cell];
+            if (all.size() > 1) {
+                string others;
+                for (Id o : all)
+                    if (o != part)
+                        others += (others.empty() ? "" : ", ") + p.ins.at(o).name;
+                text("Also inside " + others + ". Right-click to edit their values here.", {x, y, inner(), 36}, 13, C(0xff057a66), 2);
+                y += 40;
+            }
+            text("A fish here keeps " + z.name + " playing and sets the values below. " +
+                     (middle ? "Notes above step " + to_string(middle) + " turn it right, lower ones left." : ""),
+                 {x, y, inner(), 54}, 13, ink, 3);
+            y += 60;
+        }
+        if (auto s = selectedNote()) {
+            text("Note   " + noteLabel(s->first, s->second), {x, y, inner(), 20}, 14, ink, 1);
+            y += 24;
+        }
+        auto field = [&](C tint, const string &name, const string &value, bool on, Field f) {
+            if (y + 24 > bottom)
+                return;
+            R r(x, y, inner(), 24);
+            g.setColour(on ? C(0xffdcefe8) : C(0xfff3f6f4));
+            g.fillRect(r);
+            g.setColour(tint);
+            g.fillRect(r.withWidth(6));
+            text(name, r.withTrimmedLeft(14).withTrimmedRight(74), 14, ink, 1);
+            R box(r.getRight() - 70, r.getY() + 2, 68, 20);
+            g.setColour(white);
+            g.fillRect(box);
+            g.setColour(ink.withAlpha(.35f));
+            g.drawRect(box);
+            g.setColour(ink);
+            g.setFont(ui::FontOptions(14.f));
+            g.drawText(S(value), box, ui::Justification::centred);
+            f.r = r;
+            fieldsShown.push_back(f);
+            y += 27;
+        };
+        auto now = spotAt(cell);
+        bool any = false;
+        for (int k = 0; k < int(z.lanes.size()); k++) {
+            auto &c = z.lanes[k];
+            if (!c.slot || !laneIn(part, k, inside) || (inside && now.index != k && !levelAt(c, cell)))
+                continue;
+            if (!any)
+                text(inside ? "PLAYED HERE" : "LANES HERE", {x, y, inner(), 20}, 12, teal, 1), y += 21;
+            any = true;
+            int h = levelAt(c, cell);
+            field(C(0xff000000 | rgb(c.paint)), laneName({part, k}), h ? tidy(c.value(h)) : "held", now.index == k,
+                  {{}, part, -1, k});
+        }
+        auto all = operatorsAt(cell);
+        if (inside && shown.count(part))
+            for (auto &c : z.lanes)
+                if (auto &g = shown.at(part).graph; c.slot && levelAt(c, cell) && g.ids.count(c.op))
+                    if (int o = g.ids.at(c.op); ranges::find(all, o) == all.end())
+                        all.push_back(o);
+        if (!all.empty() && y + 60 < bottom) {
+            Id who = part;
+            auto &s = shown.at(who);
+            y += 6;
+            text("SOUND HERE", {x, y, inner(), 20}, 12, teal, 1);
+            y += 21;
+            for (int o : all) {
+                if (y + 26 > bottom)
+                    break;
+                string name = patch::label(s.graph, o), into;
+                for (auto &n : s.graph.nodes)
+                    if (n.op != "" && ranges::find(n.args, o) != n.args.end())
+                        into = n.op;
+                text(name + (into.empty() ? "" : "   feeds " + into), {x, y, inner(), 22}, 16, ink, 1);
+                y += 25;
+                for (int a : s.graph.nodes[o].args)
+                    if (patch::isNumber(s.graph.nodes[a])) {
+                        C tint = C(0xffb9c5bf);
+                        for (auto &c : p.ins.at(who).lanes)
+                            if (patch::leaf(s.graph, c) == a)
+                                tint = C(0xff000000 | rgb(c.paint));
+                        auto live = tuned.find({who, a});
+                        field(tint, nest::slot(s.graph, a), live != tuned.end() ? tidy(live->second) : s.graph.nodes[a].text,
+                              knob.part == who && knob.node == a, {{}, who, a, -1});
+                    }
+            }
+        }
+        if (y + 36 < bottom)
+            text(inside ? "Drag a value up or down. Drag across the squares to spread it. Right-click for more."
+                        : "Drag a value up or down. Drag along the squares to draw the highlighted lane. Right-click for more.",
+                 {x, y + 4, inner(), 50}, 13, teal, 3);
+    }
+    void drawStrand(ui::Graphics &g, const Strand &row) {
+        auto clip = g.getClipBounds();
+        int cut = row.sound() ? footer() : 0, zone = sz - cut;
+        auto &z = p.ins.at(row.part);
+        C own = z.anchor >= 0 ? C(0xff000000 | rgb(p.c[z.anchor].p)) : teal;
+        for (int k = 0; k < int(row.cells.size()); k++) {
+            int i = row.cells[k];
+            auto a = drag && !preview.empty() ? preview[i] : p.c[i];
+            auto r = box(i);
+            if (!r.intersects(clip))
+                continue;
+            if (row.loop) { // A pale band keeps the way round visible between notes.
+                g.setColour(white);
+                g.fillRect(r);
+                g.setColour(own.withAlpha(.13f));
+                g.fillRect(r);
+            }
+            if (a.v[0] && a.p >= 2) {
+                C c(0xff000000 | rgb(a.p));
+                if (mono)
+                    c = C::greyLevel(.25f + .28f * ((a.p - 2) / 6));
+                if (!row.loop) {
+                    g.setColour(white);
+                    g.fillRect(r);
+                }
+                g.setColour(c.withAlpha(.22f));
+                g.fillRect(r.withHeight(zone));
+                int tall = max(2, int(lround(double(zone) * min(int(a.v[0]), row.ceiling) / row.ceiling)));
+                g.setColour(c);
+                g.fillRect(r.getX(), r.getY() + zone - tall, sz, tall);
+                if (notes::begins(p, a)) { // The start of a note, marked on the side it is entered from.
+                    int thick = max(1, sz / 10), from = k ? row.cells[k - 1] : i - 1;
+                    g.setColour(ink);
+                    g.fillRect(from == i + 1        ? R(r.getRight() - thick, r.getY(), thick, zone)
+                               : from == i - p.w ? R(r.getX(), r.getY(), sz, thick)
+                               : from == i + p.w ? R(r.getX(), r.getY() + zone - thick, sz, thick)
+                                                 : R(r.getX(), r.getY(), thick, zone));
+                }
+            }
+            if (row.loop && sz >= 9) {
+                auto arrow = string(">v<^").find(a.g);
+                bool waits = notes::waits(p, i);
+                if (arrow != string::npos) {
+                    float q = clamp(sz * .16f, 2.f, 7.f);
+                    ui::Path tip;
+                    tip.addTriangle(-q, -q, -q, q, q, 0);
+                    tip.applyTransform(ui::AffineTransform::rotation(float(arrow) * ui::MathConstants<float>::halfPi)
+                                           .translated(float(r.getCentreX()), r.getY() + zone * .5f));
+                    g.setColour(ink.withAlpha(.55f));
+                    g.fillPath(tip);
+                }
+                if (waits) {
+                    float q = clamp(sz * .4f, 4.f, 14.f);
+                    g.setColour(ink.withAlpha(.7f));
+                    g.drawEllipse(ui::Rectangle<float>(q, q).withCentre({float(r.getCentreX()), r.getY() + zone * .5f}), max(1.f, sz / 14.f));
+                }
+            }
+        }
+        auto track = notes::track(p, row.part);
+        auto line = [&](const Control &c, C colour, float width) {
+            ui::Path path;
+            float last = -1;
+            for (int k = 0; k < int(track.size()); k++) {
+                int i = track[k];
+                int h = laneStroke.waiting && laneStroke.part == row.part ? patch::level(laneStroke.grid, c, i) : patch::level(p, c, i);
+                auto r = box(i);
+                if (h)
+                    last = float(zone - 3) * h / c.h;
+                if (last < 0)
+                    continue;
+                float y = float(r.getY() + zone - 1) - last;
+                bool left = k && track[k - 1] == i + 1, right = k && track[k - 1] == i - 1;
+                float x0 = float(left ? r.getRight() : r.getX()), x1 = float(left ? r.getX() : r.getRight());
+                if ((left || right) && !path.isEmpty())
+                    path.lineTo(x0, y);
+                else
+                    path.startNewSubPath(x0, y);
+                path.lineTo(x1, y);
+            }
+            g.setColour(colour);
+            g.strokePath(path, ui::PathStrokeType(width));
+        };
+        auto now = soundMode() ? spotAt(cell) : notes::Spot{};
+        for (bool top : {false, true}) // The lane being drawn lies on top.
+            for (int k = 0; k < int(z.lanes.size()); k++) {
+                auto &c = z.lanes[k];
+                bool on = now.part == row.part && now.index == k;
+                if (!c.slot || on != top || !laneIn(row.part, k, false))
+                    continue;
+                float w = clamp(sz / 10.f, 1.f, 3.f) * (on ? 1.6f : 1.f);
+                if (sz >= 24 || on) // From afar, only the chosen lane stands out from the notes.
+                    line(c, white, w + 2);
+                else {
+                    line(c, C(0xff000000 | rgb(c.paint)).darker(.5f).withAlpha(.7f), 1);
+                    continue;
+                }
+                line(c, C(0xff000000 | rgb(c.paint)).darker(.25f), w);
+            }
+        if (row.sound()) {
+            auto &s = shown.at(row.part);
+            for (int k = 0; k < int(row.ops.size()); k++) {
+                int node = row.ops[k], q = k % row.per;
+                auto r = box(row.cells[k / row.per]).withTrimmedTop(zone);
+                r = R(r.getX() + q * sz / row.per, r.getY(), (q + 1) * sz / row.per - q * sz / row.per, r.getHeight());
+                if (!r.intersects(clip))
+                    continue;
+                g.setColour(nodeColour(s.graph, node));
+                g.fillRect(r.withTrimmedRight(1).withTrimmedBottom(1));
+                auto &args = s.graph.nodes[node].args;
+                for (auto &c : z.lanes) // A corner in the lane's colour marks the number it plays.
+                    if (int leaf = patch::leaf(s.graph, c); leaf >= 0 && ranges::find(args, leaf) != args.end()) {
+                        int size = max(3, cut / 2);
+                        g.setColour(white);
+                        g.fillRect(r.getRight() - size - 2, r.getY(), size + 1, size + 1);
+                        g.setColour(C(0xff000000 | rgb(c.paint)));
+                        g.fillRect(r.getRight() - size - 1, r.getY(), size, size);
+                    }
+                if (r.getWidth() >= 26) {
+                    string label = patch::label(s.graph, node);
+                    if (r.getWidth() >= 60)
+                        for (int a : args)
+                            if (patch::isNumber(s.graph.nodes[a]))
+                                label += " " + s.graph.nodes[a].text;
+                    g.setColour(white);
+                    g.setFont(ui::FontOptions(clamp(cut * .72f, 8.f, 13.f), ui::Font::bold));
+                    g.drawFittedText(S(label), r.reduced(2, 1), ui::Justification::centredLeft, r.getWidth() >= 60 ? 2 : 1, .6f);
+                }
+            }
+        }
+        if (row.loop && sz >= 7 && !fields.count(row.part)) { // The name sits just inside the loop.
+            int l = p.w, t = p.h;
+            for (int i : row.cells)
+                l = min(l, i % p.w), t = min(t, i / p.w);
+            if (p.c[(t + 1) * p.w + l + 1] == Cell{} && !strand((t + 1) * p.w + l + 1))
+                badge(g, z.name, box((t + 1) * p.w + l + 1).getTopLeft(), clamp(sz * .85f, 9.f, 15.f), true);
+        }
+    }
+    // Labels are drawn last and never over each other: part names, then what the fish set, then value names.
+    struct Label {
+        string name;
+        ui::Point<int> at;
+        float size;
+        bool bold;
+    };
+    vector<Label> labels;
+    vector<R> labelled;
+    void badge(ui::Graphics &, const string &name, ui::Point<int> at, float size, bool bold) { labels.push_back({name, at, size, bold}); }
+    void drawLabels(ui::Graphics &g, bool names) {
+        for (auto &l : labels) {
+            if (l.bold != names)
+                continue;
+            ui::Font font(l.bold ? ui::FontOptions(l.size, ui::Font::bold) : ui::FontOptions(l.size));
+            R r(l.at.x, l.at.y, ui::GlyphArrangement::getStringWidthInt(font, S::fromUTF8(l.name.c_str())) + 8, int(l.size) + 4);
+            if (ranges::any_of(labelled, [&](auto &o) { return o.intersects(r); }))
+                continue;
+            labelled.push_back(r.expanded(3, 1));
+            stamp(g, l.name, l.at, l.size, l.bold);
+        }
+    }
+    void stamp(ui::Graphics &g, const string &name, ui::Point<int> at, float size, bool bold) {
+        ui::Font font(bold ? ui::FontOptions(size, ui::Font::bold) : ui::FontOptions(size));
+        auto text = S::fromUTF8(name.c_str());
+        R r(at.x, at.y, ui::GlyphArrangement::getStringWidthInt(font, text) + 8, int(size) + 4);
+        g.setColour(white.withAlpha(bold ? .92f : .85f));
+        g.fillRect(r);
+        g.setColour(ink);
+        g.setFont(font);
+        g.drawText(text, r, ui::Justification::centred);
+    }
+    // The inside of a loop is its sound. Colour depth is one number, and the dot is a second.
+    void drawFields(ui::Graphics &g) {
+        auto clip = g.getClipBounds();
+        for (Id part : fieldOrder) {
+            auto &cells = fields.at(part);
+            auto &z = p.ins.at(part);
+            struct Patch {
+                int l = 512, t = 512, r = -1, b = -1;
+                int home = -1; // Its lowest, leftmost square that no loop inside covers: where its name goes.
+            };
+            map<int, Patch> patches;
+            int l = p.w, t = p.h, dots = -1;
+            auto &from = laneStroke.waiting && laneStroke.part == part ? laneStroke.grid : static_cast<const Grid &>(p);
+            for (int i : cells) {
+                l = min(l, i % p.w), t = min(t, i / p.w);
+                auto r = box(i);
+                int count = 0;
+                bool seen = r.intersects(clip), under = !owned.at[i].empty() && owned.at[i].back() != part;
+                if (seen && !under) {
+                    g.setColour(white);
+                    g.fillRect(r);
+                }
+                for (int k = 0; k < int(z.lanes.size()); k++) {
+                    auto &c = z.lanes[k];
+                    bool drawing = laneStroke.waiting && laneStroke.part == part;
+                    int h = !c.slot || !laneIn(part, k, true) ? 0 : drawing ? patch::level(from, c, i) : levelAt(c, i);
+                    if (!h)
+                        continue;
+                    float level = float(h) / c.h;
+                    C tint(0xff000000 | rgb(c.paint));
+                    if (mono)
+                        tint = C::greyLevel(.25f + .28f * ((c.paint - 2) / 6));
+                    if (!count++) {
+                        if (seen) {
+                            g.setColour(tint.withAlpha((under ? .6f : 1.f) * (.10f + .75f * level))); // A loop inside lets the outer one show through.
+                            g.fillRect(r.withTrimmedRight(sz >= 9 ? 1 : 0).withTrimmedBottom(sz >= 9 ? 1 : 0));
+                        }
+                        auto &q = patches[k];
+                        q.l = min(q.l, i % p.w), q.r = max(q.r, i % p.w), q.t = min(q.t, i / p.w), q.b = max(q.b, i / p.w);
+                        if (fieldAt[i] == part && (q.home < 0 || i / p.w > q.home / p.w || (i / p.w == q.home / p.w && i % p.w < q.home % p.w)))
+                            q.home = i;
+                    } else if (seen && sz >= 5) {
+                        dots = k;
+                        float size = max(1.5f, sz * (.12f + .5f * level)), step = sz * .5f;
+                        auto dot = ui::Rectangle<float>(size, size).withCentre(
+                            {r.getX() + sz * .5f + (count - 2) * step * .5f, r.getY() + sz * .5f});
+                        g.setColour(white.withAlpha(.7f));
+                        g.fillEllipse(dot.expanded(max(.5f, sz / 24.f)));
+                        g.setColour(tint.darker(.55f));
+                        g.fillEllipse(dot);
+                    }
+                }
+            }
+            if (sz < 7)
+                continue;
+            int named = t * p.w + l; // The name sits on the part's own first square, clear of any loop inside it.
+            if (auto own = ranges::find_if(cells, [&](int i) { return fieldAt[i] == part; }); own != cells.end())
+                named = *own;
+            badge(g, z.name, box(named).getTopLeft(), clamp(sz * .85f, 9.f, 17.f), true);
+            if (sz < 12)
+                continue;
+            for (auto &[k, q] : patches) {
+                if (q.home < 0)
+                    continue;
+                auto at = box(q.home).getBottomLeft();
+                badge(g, laneName({part, k}), {at.x, at.y - 15}, 11, false);
+            }
+            if (auto &q = patches.begin()->second; dots >= 0 && sz >= 15 && fieldAt[(t + 1) * p.w + q.l] == part) {
+                badge(g, "dots  " + laneName({part, dots}), box((t + 1) * p.w + q.l).getTopLeft().translated(0, 4), 11, false);
+            }
+        }
+    }
+    // While it plays: which loops are going round, what each fish sets, and what turned it.
+    void drawLive(ui::Graphics &g) {
+        if (moving.empty())
+            return;
+        C flash(0xffea6226);
+        for (auto &row : strands) {
+            bool on = playing.count(row.part), soon = queued.count(row.part);
+            if (!row.loop || (!on && !soon))
+                continue;
+            int l = p.w, t = p.h, rr = 0, b = 0;
+            for (int i : row.cells)
+                l = min(l, i % p.w), rr = max(rr, i % p.w), t = min(t, i / p.w), b = max(b, i / p.w);
+            auto rect = box(t * p.w + l).getUnion(box(b * p.w + rr));
+            g.setColour(ink);
+            if (on)
+                g.drawRect(rect, clamp(sz / 5, 2, 5));
+            else { // It has been visited and starts on its next beat.
+                auto f = rect.toFloat();
+                float dash[] = {6, 5};
+                for (auto line : {ui::Line<float>(f.getTopLeft(), f.getTopRight()), ui::Line<float>(f.getTopRight(), f.getBottomRight()),
+                                  ui::Line<float>(f.getBottomRight(), f.getBottomLeft()), ui::Line<float>(f.getBottomLeft(), f.getTopLeft())})
+                    g.drawDashedLine(line, dash, 2, 2.f);
+            }
+        }
+        for (auto &f : moving) {
+            if (!f.drift)
+                continue;
+            Id part = fieldPart(f.pos);
+            auto centre = box(f.pos).toFloat().getCentre();
+            if (part && !reduced && f.steerAge >= 0 && f.steerAge < .45f) {
+                float fade = 1 - f.steerAge / .45f;
+                g.setColour(flash.withAlpha(fade));
+                for (auto &m : moving)
+                    if (m.ins == part) { // The note that turned it.
+                        g.drawLine(ui::Line<float>(box(m.pos).toFloat().getCentre(), centre), 2.5f);
+                        g.drawRect(box(m.pos).expanded(2), 3);
+                    }
+                float to = headingAngle(f.d, f.hx, f.hy) + ui::MathConstants<float>::halfPi, from = to - f.steerWay * 1.1f;
+                ui::Path turn;
+                turn.addCentredArc(centre.x, centre.y, sz * 1.15f, sz * 1.15f, 0, from, to, true);
+                g.strokePath(turn, ui::PathStrokeType(3.f));
+            }
+            if (!reduced && f.metAge >= 0 && f.metAge < .6f) {
+                float grow = f.metAge / .6f, size = sz * (1.2f + 4 * grow);
+                g.setColour(flash.withAlpha(1 - grow));
+                g.drawEllipse(ui::Rectangle<float>(size, size).withCentre(centre), 3.f);
+            }
+            if (!part)
+                continue;
+            g.setColour(ink);
+            g.drawEllipse(ui::Rectangle<float>(sz * 1.5f, sz * 1.5f).withCentre(centre), 1.5f);
+            if (sz < 10)
+                continue;
+            string text;
+            auto &lanes = p.ins.at(part).lanes;
+            for (int k = 0; k < int(lanes.size()); k++)
+                if (int h = lanes[k].slot && laneIn(part, k, true) ? levelAt(lanes[k], f.pos) : 0)
+                    text += (text.empty() ? "" : "    ") + laneName({part, k}) + " " + tidy(lanes[k].value(h));
+            if (text.empty())
+                continue;
+            ui::Font font(ui::FontOptions(11.f, ui::Font::bold));
+            int w = ui::GlyphArrangement::getStringWidthInt(font, S(text)) + 10;
+            R tag(int(centre.x) + sz, int(centre.y) - 8, w, 16);
+            if (tag.getRight() > canvas.getRight() - 4)
+                tag.setX(int(centre.x) - sz - w);
+            labelled.push_back(tag.expanded(3, 1));
+            g.setColour(ink.withAlpha(.88f));
+            g.fillRect(tag);
+            g.setColour(white);
+            g.setFont(font);
+            g.drawText(S(text), tag, ui::Justification::centred);
+        }
+    }
+    void keepWake() {
+        auto diff = wakeLeft;
+        if (liveValues.size() == p.c.size()) {
+            diff.clear();
+            for (int i = 0; i < int(p.c.size()); i++)
+                if (liveValues[i] != p.c[i].v)
+                    diff[i] = liveValues[i];
+        }
+        check(!diff.empty(), "The fish have changed nothing yet. Fish with a wake change the squares they play.");
+        Grid g = p;
+        for (auto &[i, v] : diff)
+            if (i < int(g.c.size()))
+                g.c[i].v = v;
+        J j = doc;
+        putCells(j, g);
+        change(j);
+        wakeLeft.clear();
+        notice = to_string(diff.size()) + " squares kept as the fish left them    /    Undo restores them";
+    }
+    // The built-in sound for a new part: a plucked string with echoes.
+    static constexpr const char *pluckPart = R"JSON({"name": "Pluck", "expr": "(stereo@931 (mix@932 (mul@930 (xstring@933 (trig@934) (add@935 (mul@936 (mul@937 (sequence@938 (mul@939 (geo@940 h) 0.015625) 114.04 64 76.1 85.43 95.89) 0.125) 0.015625) -0.015625) 1 1) 0.36) (mul@941 (comb@942 (tap@943 930) 0.5 0.45 0.6) 0.3)) (mix@944 (mul@945 (tap@946 930) 0.6) (mul@947 (comb@948 (tap@949 930) 0.375 0.5 0.6) 0.45)))", "lanes": [{"op": 941, "arg": 1, "y": 0, "height": 4, "paint": 5, "low": 0.1, "high": 0.6, "slot": 1, "name": "echo level"}, {"op": 930, "arg": 1, "y": 0, "height": 16, "paint": 17, "low": 0.22, "high": 0.44, "slot": 2, "name": "pluck"}, {"op": 942, "arg": 2, "y": 0, "height": 16, "paint": 11, "low": 0.1, "high": 0.74, "slot": 3, "name": "echo"}, {"op": 945, "arg": 1, "y": 0, "height": 16, "paint": 5, "low": 0.1, "high": 0.85, "slot": 4, "name": "width"}, {"op": 947, "arg": 1, "y": 0, "height": 16, "paint": 12, "low": 0.15, "high": 0.7, "slot": 5, "name": "space"}]})JSON";
+    // A whole part in one step: notes round the selected rectangle, the sound inside, and its fish.
+    void newPart(int like) {
+        check(!t.running, "Stop first, because this adds a fish");
+        check(first >= 0 && last >= 0, "Choose Select and drag over empty squares first, at least 5 by 5");
+        int x = min(first % p.w, last % p.w), y = min(first / p.w, last / p.w),
+            w = abs(first % p.w - last % p.w) + 1, h = abs(first / p.w - last / p.w) + 1;
+        J source;
+        set<int> inner;
+        if (like < 0) {
+            source = J::parse(pluckPart);
+            inner = {2, 3, 4, 5};
+        } else {
+            for (auto &z : doc["instruments"])
+                if (z.at("id") == Id(like))
+                    source = z;
+            auto &lanes = p.ins.at(Id(like)).lanes;
+            for (int k = 0; k < int(lanes.size()); k++)
+                if (auto it = placed.find({Id(like), k}); lanes[k].slot && it != placed.end() && (it->second & 2))
+                    inner.insert(lanes[k].slot);
+        }
+        J j = doc;
+        Id part = notes::addLoop(j, x, y, w, h, source, inner);
+        change(j);
+        syncShown();
+        first = last = -1;
+        selecting = false;
+        command("Look");
+        cell = fields.at(part).front();
+        refresh();
+        notice = p.ins.at(part).name + " added    /    Press Play. Note edits its melody. Click inside to shape its sound.";
+    }
+    void exportAudio(const string &path, double seconds) {
+        check(!exporting.active, "An export is already running");
+        check(seconds >= 1 && seconds <= 3600, "Enter 1 to 3600 seconds");
+        if (exporting.job.joinable())
+            exporting.job.join();
+        exporting.percent = 0;
+        exporting.done = exporting.stop = false;
+        exporting.error.clear();
+        exporting.path = path;
+        exporting.active = true;
+        exporting.job = thread([this, project = p, path, frames = U(seconds * 48000)] {
+            string part = path + ".part";
+            try {
+                Engine e(project, 48000);
+                Wav wav;
+                wav.open(part, frames, 48000);
+                vector<Stereo> b(4800);
+                for (U done = 0; done < frames && !exporting.stop;) {
+                    size_t n = min<U>(b.size(), frames - done);
+                    e.render(span(b).first(n));
+                    wav.write(span(b).first(n));
+                    done += n;
+                    exporting.percent = int(done * 100 / frames);
+                }
+                wav.out.close();
+                check(bool(wav.out), "The file could not be written");
+                if (exporting.stop)
+                    filesystem::remove(part);
+                else {
+                    filesystem::rename(part, path);
+                    if (e.failed)
+                        exporting.error = "Exported, but a fish stopped with a fault on the way";
+                }
+            } catch (exception &x) {
+                error_code ec;
+                filesystem::remove(part, ec);
+                exporting.error = string("Export failed: ") + x.what();
+            }
+            exporting.done = true;
+        });
+    }
+    void exportTick() {
+        if (!exporting.active)
+            return;
+        if (!exporting.done) {
+            notice = "Exporting audio    " + to_string(exporting.percent.load()) + "%";
+            return;
+        }
+        exporting.job.join();
+        exporting.active = false;
+        notice = exporting.error.empty() ? "Exported " + exporting.path : exporting.error;
+    }
+    void askExport() {
+        check(!exporting.active, "An export is already running");
+        ask = make_unique<ui::AlertWindow>("Export audio", "Records the piece from its start to a WAV file. How many seconds?",
+                                           ui::MessageBoxIconType::NoIcon, this);
+        ask->addTextEditor("seconds", "120", "Seconds");
+        ask->addButton("Choose file...", 1, K(K::returnKey));
+        ask->addButton("Cancel", 0, K(K::escapeKey));
+        ask->enterModalState(true, ui::ModalCallbackFunction::create([this](int ok) {
+            double seconds = ask->getTextEditorContents("seconds").trim().getDoubleValue();
+            ask.reset();
+            if (!ok)
+                return;
+            safe([&] {
+                check(seconds >= 1 && seconds <= 3600, "Enter 1 to 3600 seconds");
+                auto name = file.empty() ? string("Shoal") : file.stem().string();
+                chooser = make_unique<ui::FileChooser>(
+                    "Export audio", ui::File::getSpecialLocation(ui::File::userDocumentsDirectory).getChildFile(S(name + ".wav")), "*.wav");
+                chooser->launchAsync(ui::FileBrowserComponent::saveMode | ui::FileBrowserComponent::warnAboutOverwriting |
+                                         ui::FileBrowserComponent::canSelectFiles,
+                                     [this, seconds](auto &fc) {
+                                         safe([&] {
+                                             auto f = fc.getResult();
+                                             if (f != ui::File{})
+                                                 exportAudio(f.withFileExtension(".wav").getFullPathName().toStdString(), seconds);
+                                         });
+                                     });
+            });
+            repaint();
+        }));
+    }
+    void bendParts() {
+        check(!t.running, "Stop first, because the grid changes size");
+        J j = doc;
+        int count = notes::bend(j);
+        change(j);
+        syncShown();
+        command("Look");
+        fit();
+        notice = to_string(count) + " rows bent into loops    /    It sounds the same. Undo straightens them.";
+    }
+    void packParts() {
+        check(!t.running, "Stop first, because the grid changes size");
+        J j = doc;
+        int w = p.w, h = p.h;
+        int count = notes::pack(j);
+        check(count > 0, "Nothing to pack. A part needs one fish and a plain row of notes.");
+        change(j);
+        syncShown();
+        command("Look");
+        fit();
+        notice = to_string(count) + " parts packed    /    " + to_string(w) + " x " + to_string(h) + " is now " +
+                 to_string(p.w) + " x " + to_string(p.h) + ", and sounds the same. Undo spreads it out again.";
+    }
+    bool soundMenu(int i) {
+        auto [part, token] = soundAt(i);
+        auto lane = linkedLane(i);
+        bool number = part && token && token->kind == 'v';
+        if (!number && !lane.part)
+            return false;
+        cell = i;
+        int node = number ? token->node : -1;
+        bool free = number && shown.at(part).tunable[node];
+        ui::PopupMenu menu;
+        if (lane.part) {
+            menu.addItem(2, "Set the lane's range...");
+            menu.addItem(3, "Remove this lane");
+        } else
+            menu.addItem(1, free ? "Give this number a lane in the notes" : "This number is fixed while playing", free);
+        menu.addItem(4, "Open in Nest");
+        Id who = lane.part ? lane.part : part;
+        if (lane.part && node < 0)
+            node = patch::leaf(Graph(p.ins.at(who).expr), control(lane));
+        menu.showMenuAsync(ui::PopupMenu::Options(), [this, lane, who, node](int k) {
+            safe([&] {
+                if (k == 1)
+                    giveLane(who, node);
+                else if (k == 2)
+                    askRange(lane);
+                else if (k == 3)
+                    takeLane(lane);
+                else if (k == 4) {
+                    command("Nest");
+                    if (mode == "Nest" && instrument == who && validText)
+                        selectNode(node);
+                }
+            });
+            repaint();
+        });
+        return true;
+    }
+    void drawLanes(ui::Graphics &g) {
+        labels.clear();
+        labelled.clear();
+        drawFields(g);
+        for (auto &row : strands)
+            drawStrand(g, row);
+        drawLabels(g, true);
+        drawLive(g);
+        drawLabels(g, false);
+        auto picked = soundMode() ? linkedLane(cell) : notes::Spot{};
+        for (auto &[id, z] : p.ins) {
+            if (z.lanes.empty())
+                continue;
+            auto [a, b] = notes::span(p, id);
+            for (int k = 0; k < int(z.lanes.size()); k++) {
+                auto &c = z.lanes[k];
+                if (c.slot)
+                    continue;
+                auto r = box((c.y - c.h + 1) * p.w + a).withSize((b - a) * sz, c.h * sz);
+                C tint(0xff000000 | rgb(c.paint));
+                g.setColour(tint.withAlpha(.10f));
+                g.fillRect(r);
+                g.setColour(tint);
+                g.fillRect(r.getX(), r.getBottom() - 1, r.getWidth(), 1);
+                if (picked.part != id || picked.index != k)
+                    continue;
+                g.drawRect(r.expanded(1), 2);
+                auto s = shown.find(id);
+                if (s != shown.end()) { // A line ties the lane to its number.
+                    int leaf = patch::leaf(s->second.graph, c);
+                    for (auto &t : s->second.placed.plan.tokens)
+                        if (t.node == leaf) {
+                            auto to = box(s->second.placed.cell).translated(t.x * sz, t.y * sz).withWidth(t.w * sz);
+                            float x = float(r.getRight() + sz), y = float(r.getCentreY());
+                            ui::Path path;
+                            path.startNewSubPath(float(r.getRight()), y);
+                            path.lineTo(x, y);
+                            path.lineTo(x, float(to.getCentreY()));
+                            path.lineTo(float(to.getX()), float(to.getCentreY()));
+                            g.strokePath(path, ui::PathStrokeType(2.f));
+                            g.drawRect(to.expanded(2), 2);
+                        }
+                }
+                auto text = laneName(picked) + "   " + tidy(c.low) + " to " + tidy(c.high);
+                ui::Font font(ui::FontOptions(12.f, ui::Font::bold));
+                R tab(r.getX(), r.getBottom() + 2, ui::GlyphArrangement::getStringWidthInt(font, S(text)) + 12, 17);
+                g.setColour(ink);
+                g.fillRect(tab.constrainedWithin(canvas));
+                g.setColour(white);
+                g.setFont(font);
+                g.drawText(S(text), tab.constrainedWithin(canvas), ui::Justification::centred);
+            }
+        }
+    }
+    // Brings one part's notes, lanes and sound into view together.
+    void framePart(Id part) {
+        if (auto row = strandOf(part); row && row->loop) {
+            int l = p.w, t = p.h, rr = 0, b = 0;
+            for (int i : row->cells)
+                l = min(l, i % p.w), rr = max(rr, i % p.w), t = min(t, i / p.w), b = max(b, i / p.w);
+            sz = clamp(min((canvas.getWidth() - 32) / (rr - l + 3), (canvas.getHeight() - 32) / (b - t + 3)), 3, 56);
+            ox = max(0, (l - 1) * sz - (canvas.getWidth() - 32 - (rr - l + 3) * sz) / 2);
+            oy = max(0, (t - 1) * sz - (canvas.getHeight() - 32 - (b - t + 3) * sz) / 2);
+            if (strand(cell) != row)
+                cell = p.ins.at(part).anchor >= 0 ? p.ins.at(part).anchor : row->cells[0];
+            repaint();
+            return;
+        }
+        if (auto row = strandOf(part)) { // A packed part is one row, so go close enough to read it.
+                int y = row->cells[0] / p.w;
+                sz = 48;
+                int x = cell / p.w == y ? cell % p.w : row->cells[0] % p.w;
+                cell = y * p.w + x;
+                ox = max(0, x * sz - canvas.getWidth() / 3);
+                oy = max(0, y * sz - canvas.getHeight() / 2);
+                repaint();
+                return;
+            }
+        int l = p.w, r = 0, t = p.h, b = 0;
+        auto add = [&](int x, int y, int w, int h) {
+            l = min(l, x), r = max(r, x + w), t = min(t, y), b = max(b, y + h);
+        };
+        auto [x0, x1] = notes::span(p, part);
+        for (auto &[id, f] : p.starts)
+            if (f.ins == part)
+                if (auto lane = notes::read(p, id)) {
+                    int tall = 1;
+                    for (auto &n : lane->notes)
+                        tall = max(tall, n.h);
+                    add(x0 - 1, lane->y - tall + 1, x1 - x0 + 1, tall);
+                }
+        for (auto &c : p.ins.at(part).lanes)
+            add(x0, c.y - c.h + 1, x1 - x0, c.h);
+        if (auto it = shown.find(part); it != shown.end())
+            add(it->second.placed.cell % p.w, it->second.placed.cell / p.w, it->second.placed.plan.w,
+                it->second.placed.plan.h);
+        if (r <= l)
+            return;
+        sz = clamp(min((canvas.getWidth() - 32) / (r - l), (canvas.getHeight() - 32) / (b - t)), 3, 24);
+        ox = l * sz;
+        oy = max(0, t * sz - max(0, (canvas.getHeight() - 32 - (b - t) * sz) / 2));
+        repaint();
+    }
     bool nudgeNumber(int by) {
+        if (nudgeLane(by))
+            return true;
         auto [part, token] = soundAt(cell);
+        if (!part && onSound && operatorAt(cell).first) { // The first number of the chosen operator.
+            auto [who, op] = operatorAt(cell);
+            auto &g = shown.at(who).graph;
+            for (int a : g.nodes[op].args)
+                if (patch::isNumber(g.nodes[a])) {
+                    double v = g.nodes[a].value;
+                    bool whole = g.nodes[a].text.find('.') == string::npos && abs(v) >= 1;
+                    setNumber(who, a, whole ? v + by : v ? v * (1 + .05 * by) : .01 * by, whole, false);
+                    return true;
+                }
+            return true;
+        }
         if (!part || !token || token->kind != 'v')
             return false;
         auto &n = shown.at(part).graph.nodes[token->node];
@@ -768,6 +2157,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     void drawSounds(ui::Graphics &g) {
         auto clip = g.getClipBounds();
         for (auto &[id, s] : shown) {
+            if (s.rows == 1)
+                continue;
             int home = movingSound == id && movingTo >= 0 ? movingTo : s.placed.cell;
             auto at = [&](int x, int y, int w) {
                 auto r = box(home);
@@ -802,8 +2193,14 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 if (sz >= 6)
                     r = r.reduced(0, 0).withTrimmedRight(1).withTrimmedBottom(1);
                 bool held = knob.part == id && knob.node == t.node;
+                C laned = white; // A number with a lane wears the lane's colour.
+                if (t.kind == 'v')
+                    for (auto &c : p.ins.at(id).lanes)
+                        if (patch::leaf(s.graph, c) == t.node)
+                            laned = C(0xff000000 | rgb(c.paint));
                 g.setColour(t.kind == 'o'   ? accent
-                            : t.kind == 'v' ? (live != tuned.end() ? C(0xffffd24a)
+                            : t.kind == 'v' ? (laned != white      ? laned
+                                               : live != tuned.end() ? C(0xffffd24a)
                                                : held             ? C(0xffb8e8d7)
                                                : s.tunable[t.node] ? white
                                                                    : C(0xffeceeec))
@@ -816,7 +2213,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 }
                 if (!words || t.kind == '+')
                     continue;
-                g.setColour(t.kind == 'o' ? white : ink);
+                g.setColour(t.kind == 'o' ? white : laned != white ? laned.contrasting() : ink);
                 g.setFont(ui::FontOptions(size, t.kind == 'o' ? ui::Font::bold : ui::Font::plain));
                 auto text = live != tuned.end() ? S(numberText(live->second, false))
                                                 : S(patch::label(s.graph, t.node));
@@ -839,7 +2236,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         }
         // Instructions laid over a sound stay visible.
         for (auto &[id, s] : shown)
-            for (int y = 0; y < s.placed.plan.h; y++)
+            for (int y = 0; y < s.placed.plan.h && s.rows != 1; y++)
                 for (int x = 0; x < s.placed.plan.w; x++) {
                     int i = p.at(s.placed.cell % p.w + x, s.placed.cell / p.w + y, false);
                     if (i >= 0 && p.c[i].action) {
@@ -926,7 +2323,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             if (at < 0 || p.c[at].p == 1 || at == f.pos)
                 break;
             g.fillEllipse(box(at).toFloat().withSizeKeepingCentre(5, 5));
-            if (string("><v^/\\?_|@#").find(p.c[at].g) != string::npos ||
+            if ((!f.drift && string("><v^/\\?_|@#").find(p.c[at].g) != string::npos) ||
                 (p.c[at].action && p.actions.at(p.c[at].action).op == "heading"))
                 break;
         }
@@ -949,6 +2346,12 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     }
     Id partAt(int i) const {
         if (auto part = soundAt(i).first)
+            return part;
+        if (auto part = spotAt(i).part)
+            return part;
+        if (auto row = strand(i); row && (row->loop || operatorAt(i).first))
+            return row->part;
+        if (Id part = fieldPart(i))
             return part;
         int b = p.label[i];
         if (b >= 0 && p.bodies[b].anchor)
@@ -1002,6 +2405,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         held.reset();
         aimFrom = -1;
         knob = {};
+        laneStroke = {};
         movingSound = 0;
         preview.clear();
         if (mode == "Nest") {
@@ -1149,7 +2553,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         };
         wire(backButton, "Back", mod + "[", [this] { travel(true); });
         wire(forwardButton, "Forward", mod + "]", [this] { travel(false); });
-        wire(fitButton, "Fit the whole grid", "0", [this] { fit(); });
+        wire(fitButton, "Fit the whole grid, or this part when it already fits", "0", [this] {
+            int was = sz;
+            bool home = !ox && !oy;
+            fit();
+            if (Id part = partAt(cell); part && home && was == sz)
+                framePart(part);
+        });
         wire(priorPart, "Previous part", mod + "Up", [this] { stepPart(-1); });
         wire(nextPart, "Next part", mod + "Down", [this] { stepPart(1); });
         addAndMakeVisible(parts);
@@ -2093,9 +3503,459 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         addBodyProperty(4, 0, 6);
         check(candidate.nodes.at(4).value == 2, "copied property");
     }
-    template <class F> void soundSmoke(F snap) {
+    template <class F> void loopSmoke(F snap) {
         songDemo();
+        auto start = doc;
+        int loops = 0;
+        for (auto &t : strands)
+            loops += t.loop;
+        check(loops == 12 && fields.size() == 12, "Loops and fields");
+        snap("Field.png");
+        auto event = [&](ui::Point<int> at, ui::Point<int> from) {
+            auto now = ui::Time::getCurrentTime();
+            return ui::MouseEvent(ui::Desktop::getInstance().getMainMouseSource(), at.toFloat(),
+                                  ui::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, this, this, now,
+                                  from.toFloat(), now, 1, at != from);
+        };
+        auto pull = [&](vector<ui::Point<int>> way) {
+            mouseDown(event(way[0], way[0]));
+            for (auto &at : way) {
+                if (at != way[0])
+                    mouseDrag(event(at, way[0]));
+                timerCallback();
+            }
+            mouseUp(event(way.back(), way[0]));
+        };
+        for (Id part : {Id(8), Id(5), Id(6)}) {
+            framePart(part);
+            auto t = *strandOf(part);
+            auto c = control({part, 0});
+            check(canvas.contains(box(t.cells[0])) && partAt(t.cells[3]) == part, "Loop in view");
+            // Draw a lane round every corner of the loop.
+            auto first = box(t.cells[1]).withTrimmedBottom(footer()).getCentre();
+            focus[part] = 0;
+            cell = t.cells[1];
+            vector<ui::Point<int>> way{first};
+            for (int k = 2; k < 40; k++)
+                way.push_back(box(t.cells[k]).withTrimmedBottom(footer()).getCentre());
+            pull(way);
+            set<int> levels;
+            for (int k = 1; k < 40; k++)
+                levels.insert(patch::level(p, c, t.cells[k]));
+            check(undo.size() == 1 && patch::level(p, c, t.cells[50]) == patch::level(decode(start), c, t.cells[50]), "Lane round corners");
+            command("Undo");
+            check(doc == start, "Undo a loop lane");
+            // Notes follow the loop too, and leave its arrows and waits alone.
+            command("Note");
+            auto lane = *notes::laneAt(p, t.cells[2]);
+            check(lane.loop() && lane.notes.size() > 2, "Loop notes");
+            for (int id = 0; id < int(lane.notes.size()); id++) {
+                auto n = lane.notes[id];
+                cell = lane.at(n.x);
+                auto mid = box(lane.at(n.x + (n.len > 2 ? 1 : 0))).getCentre();
+                int k = n.x + (n.len > 2 ? 1 : 0), by = n.h > 2 ? -1 : 1, far = by * max(6, sz / 3);
+                pull({mid, upright(lane.path, k) ? mid.translated(far, 0) : mid.translated(0, -far)});
+                auto now = notes::laneAt(p, cell);
+                check(now && now->notes[id].h == n.h + by && now->notes[id].x == n.x, "Pitch on a loop");
+                command("Undo");
+                if (n.len > 2) {
+                    pull({box(lane.at(n.x + n.len - 1)).getCentre().translated(0, 0), box(lane.at(n.x + n.len - 1)).getCentre()});
+                    cell = lane.at(n.x);
+                    check(keyPressed(K(K::leftKey, ui::ModifierKeys::shiftModifier, 0), this), "Shorten key");
+                    check(notes::laneAt(p, cell)->notes[id].len == n.len - 1, "Length on a loop");
+                    for (int i : lane.path)
+                        check(notes::bed(p, p.c[i]).g == notes::bed(decode(start), decode(start).c[i]).g, "Arrows stay");
+                    command("Undo");
+                }
+                check(doc == start, "Loop undo");
+            }
+            command("Look");
+            snap("Loop" + to_string(part) + ".png");
+            undo.clear();
+            redo.clear();
+        }
+        // Inside a loop: spread a value in two directions, set one in the panel, and add a number.
+        for (Id part : {Id(6), Id(5), Id(1)}) {
+            framePart(part);
+            auto &cells = fields.at(part);
+            int at = -1, to = -1, k = -1;
+            for (int i : cells) {
+                if (fieldAt[i] != part) // A loop inside this one shows its own values first.
+                    continue;
+                auto s = spotAt(i);
+                check(s.part == part && partAt(i) == part && laneIn(part, s.index, true), "Field");
+                int j = i + 2 * p.w + 2;
+                if (at < 0 && fieldPart(j) == part && spotAt(j).index == s.index && levelAt(control(s), i) != levelAt(control(s), j))
+                    at = i, to = j, k = s.index;
+            }
+            check(at >= 0, "Two values to spread");
+            focus[part] = k;
+            auto c = control({part, k});
+            int h = levelAt(c, at);
+            pull({box(at).getCentre(), box(to).getCentre()});
+            check(levelAt(c, to) == h && levelAt(c, at + p.w + 1) == h && undo.size() == 1, "Spread a value");
+            command("Undo");
+            check(doc == start, "Undo a spread");
+            cell = at;
+            focus[part] = k;
+            check(nudgeLane(h > 1 ? -1 : 1) && levelAt(c, at) == (h > 1 ? h - 1 : h + 1), "Nudge a field");
+            command("Undo");
+            cell = at;
+            command("Look");
+            snap("Inside" + to_string(part) + ".png");
+            check(ranges::any_of(fieldsShown, [&](auto &f) { return f.part == part && f.lane == k; }), "Field panel");
+            undo.clear();
+            redo.clear();
+        }
+        {
+            Id part = 1;
+            cell = fields.at(part)[3];
+            Graph g(p.ins.at(part).expr);
+            int node = -1;
+            for (int a = 0; a < int(g.nodes.size()); a++)
+                if (g.nodes[a].text == "92" && patch::tunable(g, a))
+                    node = a;
+            giveLane(part, node);
+            int k = int(p.ins.at(part).lanes.size()) - 1;
+            check(spotAt(cell).index == k, "New number inside");
+            int to = cell + 2 * p.w;
+            pull({box(cell).getCentre(), box(to).getCentre()});
+            check(laneName({part, k}).starts_with("shenv") && laneName({part, 0}) == "punch", "Lane names");
+            check(levelAt(control({part, k}), to) > 0 && laneIn(part, k, true) && !laneIn(part, k, false), "Paint it");
+            takeLane({part, k});
+            check(decode(doc).c == decode(start).c, "Take it away");
+        }
+        selected = 300;
+        cell = fields.at(6)[40];
+        aimed = {};
+        command("Fish");
+        entry.setText("300 0 4/1", false);
+        submit();
+        check(p.starts.at(300).drift, "A new fish drifts");
+        songDemo();
+        selected = 201;
+        command("Fish");
+        cell = p.starts.at(201).pos;
+        submit();
+        check(p.starts.at(201).drift, "A fish keeps drifting");
+        songDemo();
+        // While it plays, the view follows it, and what the fish change can be kept.
+        {
+            {
+                lock_guard guard(t.lock);
+                t.init(p);
+                vector<Stereo> b(48000 * 14);
+                t.engine->render(b);
+                check(!t.engine->failed && t.engine->waked && t.engine->meetings, "Wake and meetings");
+            }
+            timerCallback();
+            check(!moving.empty() && !playing.empty() && liveValues.size() == p.c.size(), "Live view");
+            bool tagged = false;
+            for (auto &f : moving)
+                tagged |= f.drift && fieldPart(f.pos);
+            snap("Live.png");
+            auto before = doc;
+            command("Stop");
+            check(!wakeLeft.empty() && liveValues.empty() && doc == before, "Stop keeps the wake to hand");
+            keepWake();
+            check(doc != before && undo.size() == 1 && wakeLeft.empty(), "Keep the wake");
+            command("Undo");
+            check(doc == before, "Undo the wake");
+            selected = 201;
+            cell = p.starts.at(201).pos;
+            command("Fish");
+            check(entry.getText().endsWith(" wake"), "Wake shown");
+            submit();
+            check(p.starts.at(201).wake && p.starts.at(201).drift, "A fish keeps its wake");
+        }
+        // A project saved as an image is a picture that opens as the same project.
+        {
+            songDemo();
+            auto path = filesystem::temp_directory_path() / "shoal-image-test.png";
+            auto before = tuple(canvas, sz, ox, oy, mode, cell);
+            {
+                lock_guard guard(t.lock);
+                t.init(p);
+                vector<Stereo> b(48000 * 14);
+                t.engine->render(b);
+            }
+            timerCallback();
+            writeProject(path);
+            check(before == tuple(canvas, sz, ox, oy, mode, cell) && !moving.empty() && !liveValues.empty(), "Drawing it leaves the view alone");
+            command("Stop");
+            auto playing = [&] { ifstream f(path, ios::binary); return string(istreambuf_iterator<char>(f), {}); };
+            auto first = playing();
+            writeProject(path);
+            check(first == playing(), "The image shows the written project, not the playing one");
+            auto image = ui::ImageFileFormat::loadFrom(ui::File(path.string()));
+            check(image.getWidth() == p.w * 32 + 32 && image.getHeight() == p.h * 32 + 32, "Image size");
+            auto was = canonical(doc);
+            if (ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
+                filesystem::copy_file(path, "Project.png", filesystem::copy_options::overwrite_existing);
+            openDoc(blank());
+            openDoc(load(path), path);
+            check(canonical(doc) == was && file == path && doc == saved, "Open an image");
+            filesystem::remove(path);
+        }
+        // One notation: what a square does is typed as text, and a dial typed in a sound reaches the grid.
+        {
+            songDemo();
+            cell = p.at(20, 20);
+            check(!p.c[cell].action && !p.c[cell + 1].action, "Squares with no action");
+            command("Act");
+            check(entry.getText() == "(push depth)", "Act starts with an example");
+            entry.setText("(play \"lead a\" 6)");
+            submit();
+            auto &made = p.actions.at(p.c[cell].action);
+            check(made.op == "play" && made.args[0].reference == 8 && made.args[1].value.n == 6, "A typed action");
+            size_t count = p.actions.size();
+            cell = p.at(21, 20);
+            command("Act");
+            entry.setText("play \"Lead A\" 6");
+            submit();
+            check(p.c[cell].action == p.c[cell - 1].action && p.actions.size() == count, "The same words share one action");
+            command("Act");
+            check(entry.getText() == "(play \"Lead A\" 6)", "An action reads back as text");
+            choice.setSelectedId(11, ui::sendNotificationSync);
+            check(entry.getText() == "(cue 16)", "Presets are text");
+            entry.setText("(cue sixteen)");
+            auto before = doc;
+            bool refused = false;
+            try {
+                submit();
+            } catch (exception &) {
+                refused = true;
+            }
+            check(refused && doc == before, "A mistyped action changes nothing");
+            Id part = 1;
+            Graph g(p.ins.at(part).expr);
+            int leaf = -1;
+            for (int i = 0; i < int(g.nodes.size()) && leaf < 0; i++) {
+                auto key = patch::address(g, i);
+                if (patch::tunable(g, i) && g.nodes[i].value > 0 && ranges::none_of(p.ins.at(part).lanes, [&](auto &c) { return c.key() == key; }))
+                    leaf = i;
+            }
+            check(leaf >= 0, "A number with no lane");
+            size_t lanes = p.ins.at(part).lanes.size();
+            J j = doc;
+            for (auto &z : j["instruments"])
+                if (z.at("id") == part)
+                    z["expr"] = nest::replace(g, leaf, "(dial shimmer " + g.nodes[leaf].text + " 0 9)");
+            change(j);
+            syncShown();
+            auto &now = p.ins.at(part).lanes;
+            check(now.size() == lanes + 1 && now.back().name == "shimmer" && now.back().low == 0 && now.back().high == 9 && now.back().slot, "A dial reaches the grid");
+            rangeLane({part, int(lanes)}, 1, 5);
+            check(p.ins.at(part).expr.find("(dial shimmer ") != string::npos && p.ins.at(part).expr.find(" 1 5)") != string::npos && p.ins.at(part).lanes.back().high == 5,
+                  "A range set on the grid is written in the sound");
+        }
+        // A few buttons show. The rest appear with the tool they belong to, or sit under More.
+        {
+            songDemo();
+            auto shown = [&](const char *name) { return buttons[name]->isVisible(); };
+            check(shown("Look") && shown("Note") && shown("Pen") && shown("Glyph") && shown("Select") && !shown("Rect") && !shown("Act") && !shown("Move"), "Tools closed");
+            check(buttons["Pen"]->getButtonText() == "Paint" && buttons["Glyph"]->getButtonText() == "Place", "Plain names");
+            check(shown("Play") && shown("More") && !shown("Step") && !shown("PANIC") && !shown("Panel"), "Top bar");
+            command("Pen");
+            check(mode == "Pen" && shown("Rect") && shown("Erase") && !shown("Act") && buttons["Pen"]->getButtonText() == "Pen", "Paint opens");
+            command("Fill");
+            check(mode == "Fill" && shown("Pen") && shown("Fill"), "A tool inside keeps its group open");
+            command("Act");
+            check(shown("Glyph") && shown("Fish") && !shown("Rect"), "Place opens and Paint closes");
+            command("Select");
+            check(shown("Move") && shown("Flip") && !shown("Act"), "Select opens");
+            for (int i = 0; i < int(tools.size()); i++)
+                for (int k = 0; k < i; k++)
+                    check(!buttons[tools[i]]->isVisible() || !buttons[tools[k]]->isVisible() || !buttons[tools[i]]->getBounds().intersects(buttons[tools[k]]->getBounds()), "Tools do not overlap");
+            snap("Tools.png");
+            command("Nest");
+            command("Canvas");
+            check(mode == "Select" && shown("Move"), "The group is remembered across views");
+            command("Look");
+            check(!shown("Move"), "Look closes them");
+        }
+        // Everything sits on one module, and a piece smaller than the canvas sits in its middle.
+        {
+            songDemo();
+            for (auto name : shownTop)
+                check((buttons[name]->getWidth() + gap) % pitch == 0 && buttons[name]->getWidth() == 2 * pitch - gap, "Top buttons are two columns");
+            for (auto name : {"File", "Undo", "Redo", "Play", "Stop", "Mute", "Canvas", "Nest", "Trace", "Grid", "Look"})
+                check((buttons[name]->getX() - gap) % pitch == 0, "Left columns");
+            check(buttons["More"]->getRight() == side.getRight() && nextPart.getRight() == side.getRight() && priorPart.getX() == side.getX() && (side.getWidth() + gap) % pitch == 0,
+                  "Right columns meet the panel");
+            check(abs((buttons["Play"]->getX() + buttons["Mute"]->getRight()) / 2 - getWidth() / 2) <= pitch / 2, "The transport is in the middle");
+            auto whole = box(0).getUnion(box(p.w * p.h - 1));
+            check(abs(whole.getCentreX() - canvas.getCentreX()) <= 1 && abs(whole.getCentreY() - canvas.getCentreY()) <= 1, "The piece is centred");
+            for (int i : {0, p.w * p.h - 1, p.at(20, 20)})
+                check(index(box(i).getCentre()) == i, "Clicks land on the centred squares");
+        }
+        // Loops inside loops: one square, two parts, and either can be edited there.
+        {
+            songDemo();
+            int i = fields.at(1).front();
+            check(owned.at[i] == vector<Id>{1, 5} && fieldPart(i) == 1 && fields.at(5).size() > fields.at(1).size(), "A loop inside a loop");
+            cell = i;
+            layer = 1;
+            check(fieldPart(i) == 5 && spotAt(i).part == 5, "The outer loop on a shared square");
+            layer = 0;
+            for (auto &[id, a] : p.actions)
+                check(a.op != "play", "Nothing placed inside");
+            openDoc(blank());
+            first = p.at(2, 2), last = p.at(21, 15);
+            newPart(-1);
+            first = p.at(6, 5), last = p.at(13, 10);
+            newPart(-1);
+            check(p.ins.size() == 2 && owned.at[p.at(8, 7)] == vector<Id>{2, 1}, "A new part inside another");
+            first = last = -1;
+        }
+        // A whole part in one step, on an empty grid and beside another.
+        {
+            openDoc(blank());
+            first = p.at(2, 2);
+            last = p.at(15, 10);
+            newPart(-1);
+            check(p.ins.size() == 1 && fields.count(1) && strands.size() == 1 && strands[0].loop && p.starts.size() == 3 && p.travel.n,
+                  "New part");
+            check(notes::laneAt(p, p.ins.at(1).anchor) && spotAt(fields.at(1)[5]).part == 1, "It can be edited");
+            first = p.at(18, 2);
+            last = p.at(28, 12);
+            newPart(1);
+            check(p.ins.size() == 2 && fields.count(2) && p.starts.size() == 4 && p.ins.at(2).name == "Pluck 2", "A part like another");
+            auto made = doc;
+            first = p.at(10, 8);
+            last = p.at(20, 16);
+            bool refused = false;
+            try {
+                newPart(-1);
+            } catch (exception &) {
+                refused = true;
+            }
+            check(refused && doc == made, "No room, no part");
+            Engine e(p);
+            vector<Stereo> b(48000 * 6);
+            e.render(b);
+            check(!e.failed && ranges::any_of(b, [](auto &x) { return abs(x.l) > 1e-4f; }), "The new parts play");
+            first = last = -1;
+            fit();
+            snap("NewPart.png");
+            auto out = (filesystem::temp_directory_path() / "shoal-export-test.wav").string();
+            exportAudio(out, 1);
+            while (!exporting.done)
+                this_thread::sleep_for(chrono::milliseconds(5));
+            exportTick();
+            check(!exporting.active && exporting.error.empty() && filesystem::file_size(out) == 44 + 48000 * 8, "Export audio");
+            filesystem::remove(out);
+        }
+        rowsDemo();
+        auto rows = doc;
+        bendParts();
+        check(strands.size() == 12 && strands[0].loop, "Bend");
+        snap("Bent.png");
+        command("Undo");
+        check(doc == rows, "Straighten");
+        songDemo();
+    }
+    template <class F> void packSmoke(F snap) {
+        rowsDemo();
+        auto start = doc;
+        check(p.w <= 65 && p.h <= 24 && strands.size() == 12, "Packed song");
+        snap("Packed.png");
+        auto event = [&](ui::Point<int> at, ui::Point<int> from) {
+            auto now = ui::Time::getCurrentTime();
+            return ui::MouseEvent(ui::Desktop::getInstance().getMainMouseSource(), at.toFloat(),
+                                  ui::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, this, this, now,
+                                  from.toFloat(), now, 1, at != from);
+        };
+        auto pull = [&](ui::Point<int> from, ui::Point<int> to) {
+            mouseDown(event(from, from));
+            timerCallback();
+            if (from != to)
+                mouseDrag(event(to, from));
+            timerCallback();
+            mouseUp(event(to, from));
+        };
+        for (int size : {16, 48}) {
+            sz = size;
+            // The same square: its lane, its operator, its note.
+            Id part = 8;
+            cell = p.ins.at(part).anchor + 2;
+            reveal();
+            int i = cell, row = i / p.w;
+            auto r = box(i);
+            ui::Point<int> upper(r.getCentreX(), r.getY() + 3), lower(r.getCentreX(), r.getBottom() - 2);
+            pull(upper, upper);
+            check(doc == start && !onSound && spotAt(cell).part == part, "A click changes nothing");
+            focus[part] = 1;
+            auto c = control({part, 1});
+            pull(upper, upper.translated(3 * sz, -200));
+            for (int k = 0; k <= 3; k++)
+                check(patch::height(p, c, i % p.w + k) == c.h, "Draw a stacked lane");
+            check(p.c[i].v[0] == decode(start).c[i].v[0] && undo.size() == 1, "Only that layer");
+            command("Undo");
+            pull(lower, lower);
+            check(doc == start && onSound && operatorAt(cell).second, "Pick an operator");
+            // The panel lists its numbers. Find one and drag it.
+            Field f;
+            for (int k = 0; k < p.w - 2 && f.node < 0; k++) {
+                cell = row * p.w + 1 + k;
+                createComponentSnapshot(getLocalBounds());
+                for (auto &v : fieldsShown)
+                    if (v.node >= 0 && shown.at(part).graph.nodes[v.node].text == "64")
+                        f = v;
+            }
+            check(f.node >= 0, "Numbers in the panel");
+            if (size == 48)
+                snap("PackedClose.png");
+            pull(f.r.getCentre(), f.r.getCentre().translated(0, -20));
+            check(Graph(p.ins.at(part).expr).nodes.at(f.node).value > 64 && undo.size() == 1, "Drag a panel number");
+            command("Undo");
+            check(doc == start, "Undo a panel number");
+            // Notes: pitch follows a vertical drag, length its right edge. Lanes stay behind.
+            command("Note");
+            cell = p.ins.at(part).anchor;
+            reveal();
+            auto lane = *notes::laneAt(p, cell);
+            auto n = lane.notes[0];
+            auto b = noteBox(lane, n);
+            check(lane.packed && b.getHeight() == sz, "Packed note");
+            auto mid = ui::Point<int>(b.getX() + b.getWidth() / 2, b.getCentreY());
+            pull(mid, mid.translated(0, 2 * max(6, sz / 3)));
+            check(notes::laneAt(p, cell)->notes[0].h == n.h - 2, "Drag pitch in a square");
+            for (int k = 0; k < p.w; k++)
+                check(p.c[row * p.w + k].v[1] == decode(start).c[row * p.w + k].v[1], "Lanes stay");
+            command("Undo");
+            pull({b.getRight() - 1, b.getCentreY()}, {b.getRight() - 1 - 2 * sz, b.getCentreY()});
+            check(notes::laneAt(p, p.ins.at(part).anchor)->notes[0].len == n.len - 2, "Drag length in a square");
+            command("Undo");
+            command("Look");
+            check(doc == start, "Packed undo");
+            undo.clear();
+            redo.clear();
+        }
+        // A new lane needs no space, and drawing it reaches a playing sound.
+        int leaf = -1;
+        for (int i = 0; i < int(shown.at(5).graph.nodes.size()); i++)
+            if (shown.at(5).tunable[i] && !p.ins.at(5).lanes.empty() &&
+                patch::leaf(shown.at(5).graph, p.ins.at(5).lanes[0]) != i)
+                leaf = i;
+        command("Play");
+        giveLane(5, leaf);
+        check(t.running && p.h == decode(start).h && p.ins.at(5).lanes.back().slot == 2, "Lane while playing");
+        command("Stop");
+        command("Undo");
+        // The spread-out song packs into the same one.
+        bandsDemo();
+        packParts();
+        check(p.w == decode(start).w && p.h == decode(start).h && p.c == decode(start).c, "Pack");
+        command("Undo");
+        check(p.w == 147, "Unpack");
+        rowsDemo();
+    }
+    template <class F> void soundSmoke(F snap) {
+        bandsDemo();
         check(shown.size() == 12, "Sounds on the grid");
+        snap("Band.png");
+        fit();
         snap("Dense.png");
         auto start = doc;
         auto event = [&](ui::Point<int> at, ui::Point<int> from, int clicks = 1) {
@@ -2153,7 +4013,56 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             vector<Stereo> out(48000);
             for (int k = 0; k < 10; k++)
                 e.render(out);
-            check(!e.failed && e.tuned.size() == 3, "Fish tune sounds");
+            check(!e.failed && e.numbers().size() >= 3, "Fish play the lanes");
+        }
+        // Draw across a lane while it plays, with one undo for the stroke.
+        {
+            auto spot = notes::Spot{5, 0};
+            framePart(5);
+            auto c = control(spot);
+            auto at = [&](int x, int h) { return box((c.y - h + 1) * p.w + x).getCentre(); };
+            cell = c.y * p.w + 10;
+            size_t depth = undo.size();
+            mouseDown(event(at(10, 4), at(10, 4)));
+            timerCallback();
+            mouseDrag(event(at(14, 2), at(10, 4)));
+            timerCallback();
+            mouseDrag(event(at(16, 1).translated(0, 3 * sz), at(10, 4)));
+            mouseUp(event(at(16, 1), at(10, 4)));
+            check(patch::height(p, c, 10) == 4 && patch::height(p, c, 12) == 2 && patch::height(p, c, 14) == 2 &&
+                      !patch::height(p, c, 15) && !patch::height(p, c, 16) && undo.size() == depth + 1,
+                  "Draw a lane");
+            check(notes::laneAt(p, p.ins.at(5).anchor)->notes.size() == notes::laneAt(decode(start), decode(start).ins.at(5).anchor)->notes.size(), "Notes untouched");
+            snap("BandLane.png");
+            command("Undo");
+            check(doc == start, "Undo a lane stroke");
+            cell = c.y * p.w + 10;
+            int was = patch::height(p, c, 10);
+            check(keyPressed(K(was > 1 ? ',' : '.'), this) && patch::height(p, c, 10) == was + (was > 1 ? -1 : 1), "Lane keys");
+            command("Undo");
+            int leaf = patch::leaf(shown.at(5).graph, c);
+            int number = -1;
+            for (auto &t : shown.at(5).placed.plan.tokens)
+                if (t.node == leaf)
+                    number = shown.at(5).placed.cell + t.y * p.w + t.x;
+            check(linkedLane(number).part == 5 && partAt(cell) == 5, "Number and lane are tied");
+            takeLane(spot);
+            check(p.ins.at(5).lanes.empty() && !patch::height(p, c, 10), "Remove a lane");
+            giveLane(5, leaf);
+            check(p.ins.at(5).lanes.size() == 1 && p.h == decode(start).h && control(spot).slot == 1, "Lane stacks in the notes");
+            rangeLane(spot, 10, 90);
+            check(control(spot).low == 10 && control(spot).high == 90, "Lane range");
+            int tall = p.h;
+            auto &s = shown.at(5);
+            for (auto &t : s.placed.plan.tokens)
+                if (t.kind == 'v' && s.tunable[t.node] && t.node != leaf) {
+                    giveLane(5, t.node);
+                    break;
+                }
+            check(p.ins.at(5).lanes.size() == 2 && p.h == tall && p.ins.at(5).lanes[1].slot == 2,
+                  "Lanes share squares");
+            while (doc != start)
+                command("Undo");
         }
         placeSounds(false);
         check(shown.empty() && p.w == 147, "Sounds off");
@@ -2167,7 +4076,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         vector<Stereo> out(300000);
         grown.render(out);
         check(!grown.failed && grown.p.c[5 * 23 + 11].p == 12, "Grown grid plays the same");
-        songDemo();
+        bandsDemo();
     }
     void aimSmoke() {
         crosswindsDemo();
@@ -2253,7 +4162,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         command("Nest");
         int width = side.getWidth();
         pull(sideDivider, -150, 0);
-        check(side.getWidth() == width + 150 && entry.getWidth() == inner(), "Side divider");
+        check(side.getWidth() == width + 144 && (side.getWidth() + gap) % pitch == 0 && entry.getWidth() == inner(), "Side divider moves by whole columns");
         tidy();
         int bodies = bodiesPane.getHeight(), text = textHeight;
         pull(bodiesDivider, 0, -70);
@@ -2281,12 +4190,12 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         }
         command("Look");
         pull(sideDivider, 4000, 0);
-        check(side.getWidth() == 264, "Narrowest side");
+        check(side.getWidth() == 284, "Narrowest side is six columns");
         sideDivider.mouseDoubleClick(ui::MouseEvent(
             ui::Desktop::getInstance().getMainMouseSource(), {}, {}, 0, 0, 0, 0, 0, &sideDivider,
             &sideDivider, ui::Time(), {}, ui::Time(), 2, false));
-        check(side.getWidth() == 288 && !wantSide, "Double-click resets");
-        check(sideDivider.keyPressed(K(K::leftKey)) && side.getWidth() == 304, "Divider keys");
+        check(side.getWidth() == 284 && !wantSide, "Double-click resets");
+        check(sideDivider.keyPressed(K(K::leftKey)) && side.getWidth() == 332, "Divider keys");
         snap("PanesCanvas.png");
         resetPanes();
         setSize(old.getWidth(), old.getHeight());
@@ -2380,7 +4289,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()),
                                                           out));
         };
-        songDemo();
+        bandsDemo();
         // A later bass note, not the anchored one, and the bass row of the timeline.
         int anchor = p.ins.at(5).anchor, note = p.at(17, anchor / p.w), row = p.at(12, 5);
         check(partAt(p.at(30, p.ins.at(8).anchor / p.w)) == 8, "Parts that share a colour");
@@ -2650,7 +4559,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()),
                                                           out));
         }
-        songDemo();
+        bandsDemo();
         timerCallback();
         {
             Engine song(p);
@@ -2669,6 +4578,26 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                                                           out));
         }
         viewSmoke();
+        loopSmoke(
+            [&](const string &name) {
+                timerCallback();
+                if (!ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
+                    return;
+                ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile(S(name)));
+                out.setPosition(0);
+                out.truncate();
+                check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()), out));
+            });
+        packSmoke(
+            [&](const char *name) {
+                timerCallback();
+                if (!ui::JUCEApplication::getCommandLineParameters().contains("--snapshot"))
+                    return;
+                ui::FileOutputStream out(ui::File::getCurrentWorkingDirectory().getChildFile(name));
+                out.setPosition(0);
+                out.truncate();
+                check(ui::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()), out));
+            });
         soundSmoke(
             [&](const char *name) {
                 timerCallback();
@@ -2761,6 +4690,14 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         });
     }
     void resetView() {
+        wakeLeft.clear();
+        if (liveValues.size() == p.c.size())
+            for (int i = 0; i < int(p.c.size()); i++)
+                if (liveValues[i] != p.c[i].v)
+                    wakeLeft[i] = liveValues[i];
+        liveValues.clear();
+        playing.clear();
+        queued.clear();
         t.reset();
         moving.clear();
         paints.clear();
@@ -2770,16 +4707,21 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         historyIndex = 0;
     }
     void openDoc(J j, filesystem::path path = {}) {
+        decode(j);
+        if (j.dump().find("(dial") != string::npos)
+            notes::growDials(j);
         auto next = decode(j);
         drag = false;
         held.reset();
         preview.clear();
         resetView();
+        wakeLeft.clear();
         doc = saved = j;
         file = path;
         remember(file.string());
         p = std::move(next);
         knob = {};
+        laneStroke = {};
         movingSound = 0;
         shown.clear();
         tuned.clear();
@@ -2806,9 +4748,9 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     void files(bool writing) {
         chooser = make_unique<ui::FileChooser>(
             writing ? "Save Shoal" : "Open Shoal",
-            file.empty() ? ui::File::getSpecialLocation(ui::File::userDocumentsDirectory)
+            file.empty() ? ui::File::getSpecialLocation(ui::File::userDocumentsDirectory).getChildFile(writing ? "Untitled.png" : "")
                          : ui::File(file.string()),
-            "*.shoal");
+            "*.png;*.shoal");
         using F = ui::FileBrowserComponent;
         chooser->launchAsync(
             (writing ? F::saveMode | F::warnAboutOverwriting : F::openMode) | F::canSelectFiles,
@@ -2818,8 +4760,11 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                     if (f == ui::File{})
                         return;
                     if (writing) {
-                        auto path = f.withFileExtension(".shoal").getFullPathName().toStdString();
-                        save(path, doc);
+                        // An image unless the name says otherwise.
+                        auto to = f.hasFileExtension("shoal;png") ? f : f.getSiblingFile(f.getFileName() + ".png");
+                        check(to == f || !to.exists(), "A file named " + to.getFileName().toStdString() + " is already there. Choose another name.");
+                        auto path = to.getFullPathName().toStdString();
+                        writeProject(path);
                         file = path;
                         remember(file.string());
                         saved = doc;
@@ -2853,10 +4798,33 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     void songDemo() {
         openDoc(J::parse(BinaryData::SpringTide_shoal));
         trails = true;
+        selected = 201;
+        cell = p.ins.at(5).anchor;
+        command("Look");
+        fit();
+        refresh();
+        notice = "Spring Tide    /    A loop owns what it encloses. Fish play it by swimming inside. The drums sit inside other loops.";
+    }
+    void rowsDemo() {
+        openDoc(J::parse(BinaryData::SpringTideRows_shoal));
+        trails = true;
+        selected = 1;
+        cell = p.ins.at(5).anchor;
+        command("Look");
+        fit();
+        refresh();
+        notice = "Spring Tide, in rows    /    Each square holds a note, its lanes and a piece of the sound. Press Fit to go closer.";
+    }
+    void bandsDemo() {
+        openDoc(J::parse(BinaryData::SpringTideBands_shoal));
+        trails = true;
         selected = 1;
         cell = p.ins.at(1).anchor;
         command("Look");
-        notice = "Spring Tide    /    Notes on the left, sounds on the right. Scroll to zoom in, then drag any number up or down.";
+        framePart(5);
+        cell = p.ins.at(5).anchor;
+        refresh();
+        notice = "Spring Tide, spread out    /    Bass: notes, the lane that shapes them, and its sound. Draw in the lane. Fit shows the whole song.";
     }
     void crosswindsDemo() {
         openDoc(J::parse(BinaryData::Crosswinds_shoal));
@@ -2922,7 +4890,22 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         m.addItem(36, "Put sounds on the grid", !p.ins.empty());
         m.addItem(37, "Take sounds off the grid", !shown.empty());
         m.addItem(35, "Demo   Crosswinds (any direction)");
-        m.addItem(33, "Demo   Spring Tide (full song)");
+        m.addItem(39, "Pack each part into one row", !p.ins.empty());
+        m.addItem(40, "Bend rows into loops", !p.ins.empty());
+        {
+            ui::PopupMenu fresh;
+            fresh.addItem(600, "Plucked string");
+            int n = 0;
+            for (auto &[id, z] : p.ins)
+                fresh.addItem(601 + n++, S::fromUTF8(("Like " + z.name).c_str()));
+            bool chosen = first >= 0 && last >= 0;
+            m.addSubMenu(chosen ? "New part in the selected rectangle" : "New part (drag a rectangle with Select first)", fresh, chosen);
+        }
+        m.addItem(43, "Keep what the fish changed", !wakeLeft.empty() || !liveValues.empty());
+        m.addItem(44, "Export audio...");
+        m.addItem(33, "Demo   Spring Tide");
+        m.addItem(41, "Demo   Spring Tide, in rows");
+        m.addItem(38, "Demo   Spring Tide, spread out");
         m.addItem(32, "Demo   Night Tide (subtractive)");
         m.addItem(31, "Demo   Glass Keys (FM)");
         m.addItem(30, "Demo   Undertow");
@@ -2963,6 +4946,20 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                             placeSounds(k == 36);
                         else if (k == 35)
                             confirm([this] { crosswindsDemo(); });
+                        else if (k == 40)
+                            bendParts();
+                        else if (k == 43)
+                            keepWake();
+                        else if (k == 44)
+                            askExport();
+                        else if (k >= 600 && k < 900)
+                            newPart(k == 600 ? -1 : int(next(p.ins.begin(), k - 601)->first));
+                        else if (k == 41)
+                            confirm([this] { rowsDemo(); });
+                        else if (k == 39)
+                            packParts();
+                        else if (k == 38)
+                            confirm([this] { bandsDemo(); });
                         else if (k == 34)
                             resetPanes();
                         else if (k == 33)
@@ -3005,7 +5002,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                             if (k == 4 || file.empty())
                                 files(true);
                             else {
-                                save(file, doc);
+                                writeProject(file);
                                 saved = doc;
                                 notice = "Saved";
                             }
@@ -3065,6 +5062,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
     void change(J j, int direction = 0, bool dialEdit = false, bool merge = false) {
         if (j == doc)
             return;
+        pruneLanes(j);
+        if (!dialEdit && j.contains("instruments") &&
+            ranges::any_of(j["instruments"], [](auto &z) { return z.at("expr").template get<string>().find("(dial") != string::npos; }))
+            notes::growDials(j); // A dial written in a sound gets its squares.
         auto next = decode(j);
         if (next.w != p.w || next.h != p.h) {
             check(!t.running, "Stop before changing dimensions");
@@ -3177,6 +5178,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             transform(name);
         else if (name == "File")
             menu();
+        else if (name == "More")
+            moreMenu();
         else if (name == "Play") {
             {
                 lock_guard guard(t.lock);
@@ -3188,6 +5191,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         } else if (name == "Stop" || name == "PANIC") {
             resetView();
             notice = name == "Stop" ? "Stopped" : "Silenced and reset";
+            if (!wakeLeft.empty())
+                notice += "    /    The fish changed " + to_string(wakeLeft.size()) + " squares. File → Keep what the fish changed writes them in.";
         } else if (name == "Mute")
             t.ring.mute = !t.ring.mute;
         else if (name == "Panel") {
@@ -3269,13 +5274,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             choice.addItem("Turn to a heading", 7);
             choice.addItem("Change the number here", 8);
             choice.addItem("Jump to a cell", 9);
-            choice.addItem("Custom / shared ID", 6);
-            for (auto &a : doc.value("actions", J::array()))
-                if (a.at("id") == p.c[cell].action)
-                    s = to_string(p.c[cell].action) + " " + a.at("op").get<string>() + " " +
-                        a.at("args").dump();
+            choice.addItem("Play a part from here", 10);
+            choice.addItem("Start on the beat", 11);
+            choice.addItem("Written below", 6);
+            if (p.actions.count(p.c[cell].action))
+                s = say::write(p.actions.at(p.c[cell].action), p);
             if (s.empty())
-                s = "1 push [{\"geo\":\"depth\"}]";
+                s = "(push depth)";
             choice.setSelectedId(6, ui::dontSendNotification);
         }
         if (mode == "Fish") {
@@ -3288,6 +5293,8 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 to_string(f.rate.d);
             for (auto v : f.stack)
                 s += " " + to_string(v.n) + (v.type == 'r' ? "/" + to_string(v.d) : "");
+            if (f.wake)
+                s += " wake";
         }
         if (mode == "Trace")
             s = to_string(filter);
@@ -3310,15 +5317,15 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         }
         if (mode == "Act") {
             int k = choice.getSelectedId();
-            string a[] = {"", "", "push [{\"geo\":\"depth\"}]", "wait [1]", "yield []", "trigger []"};
-            if (k >= 7 && k <= 9)
-                entry.setText(to_string(p.actions.empty() ? 1 : p.actions.rbegin()->first + 1) +
-                              (k == 7   ? " heading [2, 1]"
-                               : k == 8 ? " tune [1, 0, 127]"
-                                        : " jump [0, 0]"));
+            string a[] = {"", "", "(push depth)", "(wait 1)", "(yield)", "(trigger)"};
+            if (k >= 7 && k <= 11)
+                entry.setText(k == 7    ? "(heading 2 1)"
+                              : k == 8  ? "(tune 1 0 127)"
+                              : k == 10 ? p.ins.empty() ? string("(play 1 4)") : say::write(parseAction(J{{"op", "play"}, {"args", {p.ins.begin()->first, 4}}}), p)
+                              : k == 11 ? "(cue 16)"
+                                        : "(jump 0 0)");
             if (k >= 2 && k <= 5)
-                entry.setText(to_string(p.actions.empty() ? 1 : p.actions.rbegin()->first + 1) + " " +
-                              a[k]);
+                entry.setText(a[k]);
         }
     }
     void submit() {
@@ -3388,12 +5395,15 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         } else if (mode == "Act") {
             if (choice.getSelectedId() == 1)
                 c.action = 0;
-            else {
+            else if (!s.empty() && isdigit((unsigned char)s[0])) { // The older form: ID, operation, arguments as JSON.
                 string op, args;
                 check(bool(in >> c.action >> op));
                 getline(in >> ws, args, '\0');
                 upsert(j["actions"], c.action,
                        J{{"id", c.action}, {"op", op}, {"args", J::parse(args)}});
+            } else {
+                c.action = say::place(j, say::read(s, p));
+                notice = "This square does " + say::write(parseAction(say::read(s, p)), p);
             }
         } else if (mode == "Fish") {
             Id ins;
@@ -3411,6 +5421,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                      {"stack", J::array()}};
                 string val;
                 while (in >> val) {
+                    if (val == "wake") { // A drifting fish that changes the squares it plays.
+                        f["wake"] = f["drift"] = true;
+                        continue;
+                    }
                     auto slash = val.find('/');
                     if (val.starts_with("fixed:"))
                         f["stack"].push_back(J{{"fixedRaw", stoi(val.substr(6))}});
@@ -3422,6 +5436,9 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 for (auto &a : j["fish"])
                     if (a.at("id") == selected && a.contains("registers"))
                         f["registers"] = a.at("registers");
+                // Among the sounds, a fish without a part of its own drifts.
+                if (!ins && (aimed.drift || fieldPart(cell)))
+                    f["drift"] = true;
             }
             upsert(j["fish"], selected, f);
         }
@@ -3430,11 +5447,11 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         grabKeyboardFocus();
     }
     int index(ui::Point<int> pt) {
-        int x = pt.x - canvas.getX() - 16 + ox, y = pt.y - canvas.getY() - 16 + oy;
+        int x = pt.x - canvas.getX() - padX() + ox, y = pt.y - canvas.getY() - padY() + oy;
         return !canvas.contains(pt) || x < 0 || y < 0 ? -1 : p.at(x / sz, y / sz, false);
     }
     R box(int i) const {
-        return {canvas.getX() + 16 + i % p.w * sz - ox, canvas.getY() + 16 + i / p.w * sz - oy, sz, sz};
+        return {canvas.getX() + padX() + i % p.w * sz - ox, canvas.getY() + padY() + i / p.w * sz - oy, sz, sz};
     }
     void begin() {
         if (mode == "Select") {
@@ -3505,10 +5522,19 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             return;
         }
         int i = index(e.getPosition());
-        if (i < 0)
+        if (i < 0) {
+            if (mode == "Look" && panel)
+                safe([&] { fieldDown(e.getPosition(), e.mods.isPopupMenu()); });
+            return;
+        }
+        if (soundMode() && e.mods.isPopupMenu() && squareMenu(i, inStrip(e.getPosition())))
             return;
         if (soundMode() && !e.mods.isPopupMenu() && soundDown(i, e.getPosition(), e.getNumberOfClicks()))
             return;
+        if (soundMode() && (e.mods.isPopupMenu() ? soundMenu(i) : laneDown(i, e.getPosition(), e.getNumberOfClicks())))
+            return;
+        if (i != cell)
+            layer = 0;
         cell = i;
         if (mode == "Note") {
             safe([&] { noteDown(e.getPosition(), e.mods.isPopupMenu()); });
@@ -3576,6 +5602,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             repaint();
             return;
         }
+        if (laneStroke.part) {
+            laneDrag(e.getPosition());
+            return;
+        }
         if (knob.part || movingSound) {
             soundDrag(e.getPosition(), e.mods.isShiftDown());
             return;
@@ -3623,6 +5653,10 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             repaint();
             return;
         }
+        if (laneStroke.part) {
+            laneUp();
+            return;
+        }
         if (knob.part || movingSound) {
             safe([&] { soundUp(); });
             return;
@@ -3647,14 +5681,24 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 clamp(historyIndex + (w.deltaY > 0 ? 1 : -1), 0, max(0, int(events.size()) - 1));
             return;
         }
+        if (e.mods.isShiftDown() || e.mods.isAltDown() || abs(w.deltaX) > abs(w.deltaY)) {
+            // Shift scrolls across, Alt scrolls up and down.
+            float across = e.mods.isAltDown() ? 0 : abs(w.deltaX) > abs(w.deltaY) ? w.deltaX : w.deltaY;
+            float down = e.mods.isAltDown() ? (abs(w.deltaX) > abs(w.deltaY) ? w.deltaX : w.deltaY) : 0;
+            ox = clamp(ox - int(across * 400), 0, max(0, p.w * sz + 32 - canvas.getWidth()));
+            oy = clamp(oy - int(down * 400), 0, max(0, p.h * sz + 32 - canvas.getHeight()));
+            repaint();
+            return;
+        }
         zoomAt(w.deltaY > 0 ? max(1, sz / 8) : -max(1, sz / 8), e.getPosition());
     }
     // Keeps the cell under the pointer where it is.
     void zoomAt(int delta, ui::Point<int> pt) {
         int n = clamp(sz + delta, 3, 128);
-        double x = double(pt.x - canvas.getX() - 16 + ox) / sz, y = double(pt.y - canvas.getY() - 16 + oy) / sz;
-        ox = max(0, int(lround(x * n)) - (pt.x - canvas.getX() - 16));
-        oy = max(0, int(lround(y * n)) - (pt.y - canvas.getY() - 16));
+        double x = double(pt.x - canvas.getX() - padX() + ox) / sz, y = double(pt.y - canvas.getY() - padY() + oy) / sz;
+        sz = n; // The margins depend on the new size.
+        ox = max(0, int(lround(x * n)) - (pt.x - canvas.getX() - padX()));
+        oy = max(0, int(lround(y * n)) - (pt.y - canvas.getY() - padY()));
         sz = n;
         repaint();
     }
@@ -3727,7 +5771,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                     if (file.empty() || mods.isShiftDown())
                         files(true);
                     else {
-                        save(file, doc);
+                        writeProject(file);
                         saved = doc;
                         notice = "Saved";
                     }
@@ -3895,29 +5939,47 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             narrow = w < 1050;
             panel = !narrow;
         }
-        for (auto name : top) {
-            int bw = min(78, (w - 112) / 10);
-            buttons[name]->setBounds(x, 8, bw - 4, 32);
-            x += bw;
-        }
-        int rail = 52;
+        // Top row: the file and history on the left, the transport in the middle of the window, More on the right.
+        for (auto name : top)
+            buttons[name]->setVisible(ranges::count(shownTop, name));
+        int middle = max(8, (w / 2 - gap + pitch / 2) / pitch - 3), column = 2;
+        for (auto name : {"File", "Undo", "Redo"})
+            buttons[name]->setBounds(fromLeft(column, 2, 8)), column += 2;
+        for (auto name : {"Play", "Stop", "Mute"})
+            buttons[name]->setBounds(fromLeft(middle, 2, 8)), middle += 2;
+        buttons["More"]->setBounds(fromRight(0, 2, 8));
+        int rail = pitch + gap;
         layoutPanes(rail, w, h);
-        R bar(4, 46, w - 8, 32);
-        backButton.setBounds(bar.removeFromLeft(34).withTrimmedRight(4));
-        forwardButton.setBounds(bar.removeFromLeft(34).withTrimmedRight(4));
-        bar.removeFromLeft(10);
+        // Second row: the views on the left. On the right the part chooser spans the side panel exactly.
+        backButton.setBounds(fromLeft(0, 1, 46));
+        forwardButton.setBounds(fromLeft(1, 1, 46));
+        column = 2;
         for (auto name : views)
-            buttons[name]->setBounds(bar.removeFromLeft(min(108, w / 10)).withTrimmedRight(4));
-        nextPart.setBounds(bar.removeFromRight(34).withTrimmedLeft(4));
-        parts.setBounds(bar.removeFromRight(224));
-        priorPart.setBounds(bar.removeFromRight(34).withTrimmedRight(4));
-        bar.removeFromRight(10);
-        fitButton.setBounds(bar.removeFromRight(52));
+            buttons[name]->setBounds(fromLeft(column, 2, 46)), column += 2;
+        int across = (side.getWidth() + gap) / pitch;
+        nextPart.setBounds(fromRight(0, 1, 46));
+        parts.setBounds(fromRight(1, across - 2, 46));
+        priorPart.setBounds(fromRight(across - 1, 1, 46));
+        fitButton.setBounds(fromRight(across, 1, 46));
         int y = 56 + strip;
-        for (auto name : tools) {
+        auto &current = ranges::count(tools, mode) ? mode : tool;
+        for (auto &group : groups) {
+            bool open = group.head == current || ranges::count(group.rest, current);
+            auto &head = *buttons[group.head];
+            head.setButtonText(open || group.closed.empty() ? group.head : group.closed);
             int step = min(36, (h - 90 - strip) / int(tools.size()));
-            buttons[name]->setBounds(4, y, 44, step - 3);
+            head.setVisible(true);
+            head.setBounds(4, y, 44, step - 3);
             y += step;
+            for (auto &name : group.rest) {
+                auto &b = *buttons[name];
+                b.setVisible(open);
+                if (!open)
+                    continue;
+                b.setBounds(10, y - 2, 38, step - 5); // Set in a little, so the group reads as one.
+                y += step - 2;
+            }
+            y += 6;
         }
         for (int i = 0; i < 20; i++) {
             auto &b = *buttons["p" + to_string(i)];
@@ -3943,9 +6005,11 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         if (pendingDial >= 0)
             safe([&] { commitDial(pendingDial); });
         soundTick();
+        laneTick();
         if (mode == "Nest")
             selectAtCaret();
         describe();
+        exportTick();
         shared_ptr<const Transport::Inspection> snapshot;
         vector<Event> visible;
         {
@@ -3954,11 +6018,13 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 return;
             bool debugging = t.engine && !t.running && !t.ring.fill() && !t.ring.tail;
             U audible = debugging ? t.engine->frame : t.displayOrigin + t.ring.tail.load();
-            stats = "Audio " + to_string(t.fs) + " Hz    Read " + to_string(audible) + "    Render " +
-                    to_string(t.engine ? t.engine->frame : 0) + "    FIFO " + to_string(t.ring.fill()) +
-                    " / " + to_string(int(t.ring.fill() * 1000 / t.fs)) + " ms    Peak " +
-                    to_string(t.peak).substr(0, 5) + "    Underruns " +
-                    to_string(t.ring.underruns.load());
+            {
+                // Where the piece has got to, in plain terms. Trouble with the sound is named only when there is some.
+                U seconds = audible / U(t.fs), bar = audible * U(p.bpm) / (U(t.fs) * 240) + 1, drops = t.ring.underruns.load();
+                string clock = to_string(seconds / 60) + ":" + (seconds % 60 < 10 ? "0" : "") + to_string(seconds % 60);
+                stats = (t.running ? "Playing    " : audible ? "Paused    " : "Stopped    ") + clock + "    bar " + to_string(bar) + "    level " +
+                        to_string(t.peak).substr(0, 4) + (drops ? "    sound dropped out " + to_string(drops) + (drops == 1 ? " time" : " times") : "");
+            }
             if (t.engine) {
                 if (debugging) {
                     t.inspections.clear();
@@ -3980,12 +6046,25 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         moving.clear();
         live.clear();
         tuned.clear();
+        playing.clear();
+        queued.clear();
+        liveValues.clear();
+        if (snapshot && snapshot->values && snapshot->values->size() == p.c.size())
+            liveValues = *snapshot->values;
         if (snapshot) {
             tuned = snapshot->tuned;
             paints = *snapshot->paint;
             for (auto &f : snapshot->fish) {
                 if (!reduced && f.status != "dead")
-                    moving.push_back({f.pos, f.dir, f.hx, f.hy});
+{
+                    auto age = [&](U at) { return at && snapshot->frame + 1 >= at ? float(snapshot->frame + 1 - at) / float(t.fs) : -1.f; };
+                    moving.push_back({f.pos, f.dir, f.hx, f.hy, p.starts.count(f.id) && p.starts.at(f.id).drift, f.id, f.ins,
+                                      age(f.steered), age(f.met), f.steerWay});
+                    if (f.ins && !f.held && f.status != "sync" && f.status != "suspended")
+                        playing.insert(f.ins);
+                    else if (f.ins && f.held && snapshot->visited.count(f.ins))
+                        queued.insert(f.ins);
+                }
                 if (f.id == selected) {
                     live = "Fish " + to_string(f.id) + "   " + f.status + "   " + headingName(f.dir, f.hx, f.hy) +
                            "   Meter " + to_string(f.meter).substr(0, 6) + "\nGate " +
@@ -4018,6 +6097,164 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
         buttons["Play"]->setButtonText(t.running ? "Pause" : "Play");
         repaint();
     }
+    void drawGrid(ui::Graphics &g, bool plain) {
+        {
+            ui::Graphics::ScopedSaveState state(g);
+            g.reduceClipRegion(canvas);
+            {
+                auto whole = box(0).withSize(p.w * sz, p.h * sz);
+                auto seen = whole.getIntersection(canvas);
+                g.setColour(sz >= 7 ? line : line.withAlpha(.55f));
+                int step = sz >= 7 ? 1 : 4; // Every fourth line is enough when cells are tiny.
+                for (int x = max(0, (seen.getX() - whole.getX()) / sz / step * step); x <= p.w; x += step)
+                    if (int px = whole.getX() + x * sz; px <= seen.getRight())
+                        g.fillRect(px, seen.getY(), 1, seen.getHeight());
+                for (int y = max(0, (seen.getY() - whole.getY()) / sz / step * step); y <= p.h; y += step)
+                    if (int py = whole.getY() + y * sz; py <= seen.getBottom())
+                        g.fillRect(seen.getX(), py, seen.getWidth(), 1);
+            }
+            for (int y = max(0, (oy - 16) / sz); y < min(p.h, (oy + canvas.getHeight()) / sz + 1); y++)
+                for (int x = max(0, (ox - 16) / sz); x < min(p.w, (ox + canvas.getWidth()) / sz + 1);
+                     x++) {
+                    int i = y * p.w + x;
+                    auto a = drag ? preview[i] : p.c[i];
+                    int paint = !drag && paints.size() == p.c.size() ? paints[i] : a.p;
+                    if (!paint && a == Cell{})
+                        continue; // The grid lines are drawn once below, so large grids stay quick.
+                    auto own = strand(i);
+                    if (fieldPart(i) || (own && (own->loop || (a.v[0] && a.p >= 2 && paint == a.p))))
+                        continue; // Drawn with its other layers.
+                    if (!paint && own && own->notes && sz < 24)
+                        continue; // Note endings are clear from the notes themselves.
+                    auto r = box(i);
+                    C c(0xff000000 | rgb(paint));
+                    if (mono && paint >= 2)
+                        c = C::greyLevel(.25f + .28f * ((paint - 2) / 6));
+                    g.setColour(c);
+                    g.fillRect(r);
+                    if (sz >= 7 || (paint && sz >= 5)) {
+                        g.setColour(paint ? ink.withAlpha(.16f) : line);
+                        g.drawRect(r);
+                    }
+                    if (mono && paint >= 2 && sz >= 13) {
+                        g.setColour(c.contrasting().withAlpha(.6f));
+                        for (int k = 0; k <= ((paint - 2) / 6); k++)
+                            g.drawHorizontalLine(r.getBottom() - 2 - 2 * k, r.getX() + 2,
+                                                 r.getRight() - 2);
+                    }
+                    if (sz >= 10) {
+                        g.setColour(c.contrasting());
+                        g.setFont(ui::FontOptions(float(min(24, sz - 3))));
+                        g.drawText(S::charToString(a.g), r, ui::Justification::centred);
+                        // One mark is enough for a run of squares that do the same.
+                        bool same = a.action && ((x && p.c[i - 1].action == a.action) || (y && p.c[i - p.w].action == a.action));
+                        if (a.action && !same)
+                            g.fillRect(r.getRight() - 6, r.getY() + 2, 4, 4);
+                        if (mono && paint >= 2) {
+                            g.setFont(10.f);
+                            g.drawText(S(1 + (paint - 2) % 6), r, ui::Justification::topLeft);
+                        }
+                    }
+                }
+            drawSounds(g);
+            drawLanes(g);
+            if (trails && !reduced) {
+                int count = 0;
+                for (auto it = events.rbegin(); it != events.rend() && count < 40; it++)
+                    if (it->phase == "boundary") {
+                        auto r = box(it->pos);
+                        g.setColour(teal.withAlpha(.65f - .014f * count++));
+                        g.fillEllipse(r.toFloat().withSizeKeepingCentre(5, 5));
+                    }
+            }
+            auto fish = [&](int i, float angle, bool filled, bool big = false) {
+                auto r = box(i).toFloat();
+                float a = clamp(sz * (big ? .62f : .36f), 3.f, 16.f);
+                ui::Path path;
+                path.startNewSubPath(a, 0);
+                path.lineTo(-a, -a * .73f);
+                path.lineTo(-a * .54f, 0);
+                path.lineTo(-a, a * .73f);
+                path.closeSubPath();
+                path.applyTransform(ui::AffineTransform::rotation(angle)
+                                        .translated(r.getCentreX(), r.getCentreY()));
+                g.setColour(white);
+                g.strokePath(path, ui::PathStrokeType(4));
+                g.setColour(ink);
+                if (filled)
+                    g.fillPath(path);
+                else
+                    g.strokePath(path, ui::PathStrokeType(1.6f));
+            };
+            for (auto &[id, f] : p.starts)
+                fish(f.pos, headingAngle(f.d, f.hx, f.hy), false, f.drift && moving.empty());
+            for (auto &f : moving)
+                fish(f.pos, headingAngle(f.d, f.hx, f.hy), true, f.drift);
+            if (plain) // A picture of the project has no cursor or selection.
+                return;
+            if (mode == "Fish") {
+                auto f = aimed;
+                f.slip = 0;
+                f.pos = aimFrom >= 0 ? aimFrom : p.starts.count(selected) ? p.starts.at(selected).pos : cell;
+                drawCourse(g, f);
+                fish(f.pos, headingAngle(f.d, f.hx, f.hy), aimFrom >= 0);
+            }
+            if (mode == "Note")
+                drawNotes(g);
+            g.setColour(teal);
+            if (mode == "Select" && first >= 0 && last >= 0)
+                g.drawRect(box(first).getUnion(box(last)), 2);
+            if (mode != "Note" || !(held || selectedNote()))
+{
+                auto r = box(cell);
+                if (auto [part, token] = soundAt(cell); token && soundMode())
+                    r = box(shown.at(part).placed.cell).translated(token->x * sz, token->y * sz).withWidth(token->w * sz);
+                if (mode == "Look" && hasSound(cell))
+                    r = onSound ? r.withTrimmedTop(sz - footer()) : r.withTrimmedBottom(footer());
+                g.drawRect(r.expanded(2), 2);
+            }
+            if (mode == "Trace" && !events.empty()) {
+                auto &e = events[events.size() - 1 - min(historyIndex, int(events.size() - 1))];
+                g.setColour(C(0xffea6226));
+                g.drawRect(box(e.pos), 3);
+                if (e.from >= 0)
+                    g.drawRect(box(e.from), 1);
+            }
+        }
+    }
+    // The whole grid as it was written, whatever the view shows or the fish have done.
+    ui::Image picture() {
+        auto keep = tuple(canvas, sz, ox, oy, mode, layer, trails, drag, laneStroke.waiting);
+        auto swimmers = std::exchange(moving, {});
+        auto values = std::exchange(liveValues, {});
+        auto colours = std::exchange(paints, {});
+        auto numbers = std::exchange(tuned, {});
+        struct Restore {
+            function<void()> f;
+            ~Restore() { f(); }
+        } restore{[&] {
+            tie(canvas, sz, ox, oy, mode, layer, trails, drag, laneStroke.waiting) = keep;
+            moving = swimmers, liveValues = values, paints = colours, tuned = numbers;
+        }};
+        sz = clamp(2400 / max(p.w, p.h), 4, 32);
+        canvas = {0, 0, p.w * sz + 32, p.h * sz + 32};
+        ox = oy = layer = 0;
+        mode = "Look";
+        trails = drag = laneStroke.waiting = false;
+        ui::Image image(ui::Image::RGB, canvas.getWidth(), canvas.getHeight(), false, ui::SoftwareImageType());
+        ui::Graphics g(image);
+        g.fillAll(white);
+        drawGrid(g, true);
+        return image;
+    }
+    void writeProject(const filesystem::path &path) {
+        if (S(path.extension().string()).equalsIgnoreCase(".png")) {
+            ui::MemoryOutputStream out;
+            check(ui::PNGImageFormat().writeImageToStream(picture(), out), "E_IO image");
+            save(path, doc, string(static_cast<const char *>(out.getData()), out.getDataSize()));
+        } else
+            save(path, doc);
+    }
     void paint(ui::Graphics &g) override {
         g.fillAll(paper);
         auto text = [&](string s, R r, int size = 14, C c = ink, int lines = 1) {
@@ -4042,117 +6279,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             g.drawText(S(p.w) + " x " + S(p.h) + "     " + S(p.bpm) + " bpm     cell " + S(sz) + " px",
                        canvasHead.reduced(16, 0), ui::Justification::centredRight);
         }
-        {
-            ui::Graphics::ScopedSaveState state(g);
-            g.reduceClipRegion(canvas);
-            {
-                auto whole = box(0).withSize(p.w * sz, p.h * sz);
-                auto seen = whole.getIntersection(canvas);
-                g.setColour(sz >= 7 ? line : line.withAlpha(.55f));
-                int step = sz >= 7 ? 1 : 4; // Every fourth line is enough when cells are tiny.
-                for (int x = max(0, (seen.getX() - whole.getX()) / sz / step * step); x <= p.w; x += step)
-                    if (int px = whole.getX() + x * sz; px <= seen.getRight())
-                        g.fillRect(px, seen.getY(), 1, seen.getHeight());
-                for (int y = max(0, (seen.getY() - whole.getY()) / sz / step * step); y <= p.h; y += step)
-                    if (int py = whole.getY() + y * sz; py <= seen.getBottom())
-                        g.fillRect(seen.getX(), py, seen.getWidth(), 1);
-            }
-            for (int y = max(0, (oy - 16) / sz); y < min(p.h, (oy + canvas.getHeight()) / sz + 1); y++)
-                for (int x = max(0, (ox - 16) / sz); x < min(p.w, (ox + canvas.getWidth()) / sz + 1);
-                     x++) {
-                    int i = y * p.w + x;
-                    auto a = drag ? preview[i] : p.c[i];
-                    int paint = !drag && paints.size() == p.c.size() ? paints[i] : a.p;
-                    if (!paint && a == Cell{})
-                        continue; // The grid lines are drawn once below, so large grids stay quick.
-                    auto r = box(i);
-                    C c(0xff000000 | rgb(paint));
-                    if (mono && paint >= 2)
-                        c = C::greyLevel(.25f + .28f * ((paint - 2) / 6));
-                    g.setColour(c);
-                    g.fillRect(r);
-                    if (sz >= 7 || (paint && sz >= 5)) {
-                        g.setColour(paint ? ink.withAlpha(.16f) : line);
-                        g.drawRect(r);
-                    }
-                    if (mono && paint >= 2 && sz >= 13) {
-                        g.setColour(c.contrasting().withAlpha(.6f));
-                        for (int k = 0; k <= ((paint - 2) / 6); k++)
-                            g.drawHorizontalLine(r.getBottom() - 2 - 2 * k, r.getX() + 2,
-                                                 r.getRight() - 2);
-                    }
-                    if (sz >= 10) {
-                        g.setColour(c.contrasting());
-                        g.setFont(ui::FontOptions(float(min(24, sz - 3))));
-                        g.drawText(S::charToString(a.g), r, ui::Justification::centred);
-                        if (a.action)
-                            g.fillRect(r.getRight() - 6, r.getY() + 2, 4, 4);
-                        if (mono && paint >= 2) {
-                            g.setFont(10.f);
-                            g.drawText(S(1 + (paint - 2) % 6), r, ui::Justification::topLeft);
-                        }
-                    }
-                }
-            drawSounds(g);
-            if (trails && !reduced) {
-                int count = 0;
-                for (auto it = events.rbegin(); it != events.rend() && count < 40; it++)
-                    if (it->phase == "boundary") {
-                        auto r = box(it->pos);
-                        g.setColour(teal.withAlpha(.65f - .014f * count++));
-                        g.fillEllipse(r.toFloat().withSizeKeepingCentre(5, 5));
-                    }
-            }
-            auto fish = [&](int i, float angle, bool filled) {
-                auto r = box(i).toFloat();
-                float a = clamp(sz * .36f, 3.f, 16.f);
-                ui::Path path;
-                path.startNewSubPath(a, 0);
-                path.lineTo(-a, -a * .73f);
-                path.lineTo(-a * .54f, 0);
-                path.lineTo(-a, a * .73f);
-                path.closeSubPath();
-                path.applyTransform(ui::AffineTransform::rotation(angle)
-                                        .translated(r.getCentreX(), r.getCentreY()));
-                g.setColour(white);
-                g.strokePath(path, ui::PathStrokeType(4));
-                g.setColour(ink);
-                if (filled)
-                    g.fillPath(path);
-                else
-                    g.strokePath(path, ui::PathStrokeType(1.6f));
-            };
-            for (auto &[id, f] : p.starts)
-                fish(f.pos, headingAngle(f.d, f.hx, f.hy), false);
-            for (auto &f : moving)
-                fish(f.pos, headingAngle(f.d, f.hx, f.hy), true);
-            if (mode == "Fish") {
-                auto f = aimed;
-                f.slip = 0;
-                f.pos = aimFrom >= 0 ? aimFrom : p.starts.count(selected) ? p.starts.at(selected).pos : cell;
-                drawCourse(g, f);
-                fish(f.pos, headingAngle(f.d, f.hx, f.hy), aimFrom >= 0);
-            }
-            if (mode == "Note")
-                drawNotes(g);
-            g.setColour(teal);
-            if (mode == "Select" && first >= 0 && last >= 0)
-                g.drawRect(box(first).getUnion(box(last)), 2);
-            if (mode != "Note" || !(held || selectedNote()))
-{
-                auto r = box(cell);
-                if (auto [part, token] = soundAt(cell); token && soundMode())
-                    r = box(shown.at(part).placed.cell).translated(token->x * sz, token->y * sz).withWidth(token->w * sz);
-                g.drawRect(r.expanded(2), 2);
-            }
-            if (mode == "Trace" && !events.empty()) {
-                auto &e = events[events.size() - 1 - min(historyIndex, int(events.size() - 1))];
-                g.setColour(C(0xffea6226));
-                g.drawRect(box(e.pos), 3);
-                if (e.from >= 0)
-                    g.drawRect(box(e.from), 1);
-            }
-        }
+        drawGrid(g, false);
         if (mode == "Nest") {
             g.setColour(white);
             g.fillRect(canvas);
@@ -4276,15 +6403,15 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 title += "    /    " + (!filter                    ? "All parts"
                                        : p.ins.count(currentPart()) ? p.ins.at(currentPart()).name
                                                                     : "Fish " + to_string(filter));
-            else
+            else if (showsPaint())
                 title += "    /    paint " + to_string(color);
             text(title, side.withHeight(headHeight).reduced(16, 0), 14, teal);
             string label = mode == "Trace" ? "Filter by fish ID   /   0 shows all"
                            : mode == "Grid"
                                ? "Width Height Wrap X/Y BPM Units Gain   Travel Seed Arithmetic"
-                           : mode == "Act"   ? "Action ID   Operation   Arguments"
+                           : mode == "Act"   ? "What the square does, such as (cue 16)"
                            : mode == "Fish"  ? "Fish ID   Instrument   Rate   Stack"
-                           : mode == "Look"  ? "Go to X   Y   Fish ID"
+                           : mode == "Look"  ? "Go to   column   row   fish"
                            : mode == "Glyph" ? "Glyph"
                                              : mode;
             text(label, {x, fieldTop(), inner(), 34}, 15);
@@ -4308,6 +6435,21 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
                 if (token && token->kind == 'v')
                     info += s.tunable[token->node] ? "\nDrag up or down, or press , and ."
                                                    : "\nFixed while playing. Drag to edit";
+            }
+            if (auto lane = linkedLane(cell); lane.part) {
+                auto &c = control(lane);
+                int h = soundAt(cell).first ? 0 : levelAt(c, cell);
+                info = p.ins.at(lane.part).name + "   " + laneName(lane) + "\nLane " + tidy(c.low) + " to " + tidy(c.high) +
+                       (h ? "      Here " + tidy(c.value(h)) : "") + "\nDraw bars to shape it. Right-click for more";
+            }
+            fieldsShown.clear();
+            if (mode == "Look" && layered(cell)) {
+                drawSquarePanel(g, text, x, y);
+                frame(g, canvas.getUnion(canvasHead));
+                frame(g, side);
+                text(notice, {10, getHeight() - 28, getWidth() / 2 - 16, 28}, 13, teal);
+                g.setColour(ink), g.setFont(ui::FontOptions(13.f)), g.drawFittedText(S::fromUTF8(stats.c_str()), {getWidth() / 2, getHeight() - 28, getWidth() / 2 - 10, 28}, ui::Justification::centredRight, 1, .8f);
+                return;
             }
             text(info, {x, y, inner(), 60}, 14, ink, 3);
             y += 68;
@@ -4353,7 +6495,7 @@ struct Editor : ui::Component, ui::Timer, ui::KeyListener {
             frame(g, side);
         int w = getWidth(), h = getHeight();
         text(notice, {10, h - 28, w / 2 - 16, 28}, 13, teal);
-        text(stats, {w / 2, h - 28, w / 2 - 6, 28}, 13);
+        g.setColour(ink), g.setFont(ui::FontOptions(13.f)), g.drawFittedText(S::fromUTF8(stats.c_str()), {w / 2, h - 28, w / 2 - 10, 28}, ui::Justification::centredRight, 1, .8f);
     }
 };
 struct Window : ui::DocumentWindow {
