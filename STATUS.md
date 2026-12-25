@@ -1,4 +1,4 @@
-# Shoal 0.2.2 • Apple silicon development build
+# Shoal 0.3.0 • Apple silicon development build
 
 The default two-block simulator passed ten minutes with zero underruns. Both the producer and simulated device received macOS deadline scheduling. Two normal-priority device controls suffered long pauses and failed. See [measurements](docs/Verification.md) and [Nest editor controls](docs/Keyboard.md).
 
@@ -154,5 +154,5 @@ Commands are in a native macOS menu bar, or under a Menu button elsewhere, with 
 ## 0.2.2 • Language guide
 docs/Language.md is a guide from one square up to whole pieces, with a chapter on building sounds and lists of every sound piece. The specification moved to docs/Specification.md. The guide test runs each of the guide's 62 examples. Help links to the guide.
 
-## Unreleased • Plain synthesis pieces
+## 0.3.0 • Plain synthesis pieces
 Twelve pieces in everyday units: `sawtooth` (rounded at its jump), `tri`, `fm`, `note`, `adsr`, state-variable `low`, `high` and `band`, `drive`, `chorus`, `reverb` and the root piece `pan`. Note names on bars follow `note` and the new tones. Three more ready-made voices. Unit tests measure pitch, filter slopes, envelope stages, sides, reverb tail and memory. Earlier pieces render as before. No speaker check.
